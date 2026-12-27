@@ -57,6 +57,7 @@ type createUserRequest struct {
 	PrimaryGroup string   `json:"primary_group"`
 	Groups       []string `json:"groups"`
 	CreateHome   bool     `json:"create_home"`
+	NoUserGroup  bool     `json:"no_user_group"`
 }
 
 // HandleCreateUser creates a new Linux user (requires Admin/sudo session).
@@ -93,6 +94,8 @@ func HandleCreateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.TrimSpace(req.PrimaryGroup) != "" {
 		args = append(args, "-g", strings.TrimSpace(req.PrimaryGroup))
+	} else if req.NoUserGroup {
+		args = append(args, "-N")
 	}
 	if len(req.Groups) > 0 {
 		cleanGroups := make([]string, 0, len(req.Groups))

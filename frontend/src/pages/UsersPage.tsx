@@ -1,11 +1,25 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Plus, Search, Shield, Trash2, UserPlus, Users } from "lucide-react";
+import {
+  Eye,
+  EyeOff,
+  Lock,
+  Plus,
+  Search,
+  Shield,
+  Trash2,
+  User,
+  UserPlus,
+  Users,
+  X,
+} from "lucide-react";
 import Modal from "../components/Modal";
 import type { SystemGroup, SystemUser, UserIdentity } from "../types";
 
 interface UsersPageProps {
   currentUser: UserIdentity;
 }
+
+const PINNED_GROUP_NAMES = ["sudo", "wheel", "docker", "adm", "www-data"];
 
 export default function UsersPage({ currentUser }: UsersPageProps) {
   const [tab, setTab] = useState<"users" | "groups">("users");
@@ -21,13 +35,16 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
   const [showAddUser, setShowAddUser] = useState(false);
   const [newUsername, setNewUsername] = useState("");
   const [newPassword, setNewPassword] = useState("");
+  const [showNewPassword, setShowNewPassword] = useState(false);
   const [newShell, setNewShell] = useState("");
   const [newHome, setNewHome] = useState("");
   const [newComment, setNewComment] = useState("");
   const [newPrimaryGroup, setNewPrimaryGroup] = useState("");
+  const [createPersonalGroup, setCreatePersonalGroup] = useState(true);
   const [selectedExtraGroups, setSelectedExtraGroups] = useState<Set<string>>(new Set());
   const [groupFilter, setGroupFilter] = useState("");
   const [createHome, setCreateHome] = useState(true);
+  const [modalError, setModalError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
   // Add Group Modal state
@@ -52,15 +69,29 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [newShell]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
 
+  const resetUserForm = () => {
+    setNewUsername("");
+    setNewPassword("");
+    setShowNewPassword(false);
+    setNewHome("");
+    setNewComment("");
+    setNewPrimaryGroup("");
+    setCreatePersonalGroup(true);
+    setSelectedExtraGroups(new Set());
+    setGroupFilter("");
+    setCreateHome(true);
+    setModalError("");
+  };
+
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError("");
+    setModalError("");
     setSubmitting(true);
     try {
       const res = await fetch("/api/system/users", {
@@ -75,20 +106,15 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
           primary_group: newPrimaryGroup,
           groups: Array.from(selectedExtraGroups),
           create_home: createHome,
+          no_user_group: !newPrimaryGroup && !createPersonalGroup,
         }),
       });
       if (!res.ok) {
-        setError(await res.text());
+        setModalError(await res.text());
         return;
       }
       setShowAddUser(false);
-      setNewUsername("");
-      setNewPassword("");
-      setNewHome("");
-      setNewComment("");
-      setNewPrimaryGroup("");
-      setSelectedExtraGroups(new Set());
-      setGroupFilter("");
+      resetUserForm();
       loadData();
     } finally {
       setSubmitting(false);
@@ -114,7 +140,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
 
   const handleCreateGroup = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError("");
+    setModalError("");
     setSubmitting(true);
     try {
       const res = await fetch("/api/system/groups", {
@@ -123,12 +149,13 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
         body: JSON.stringify({ name: newGroupName, gid: newGroupGID }),
       });
       if (!res.ok) {
-        setError(await res.text());
+        setModalError(await res.text());
         return;
       }
       setShowAddGroup(false);
       setNewGroupName("");
       setNewGroupGID("");
+      setModalError("");
       loadData();
     } finally {
       setSubmitting(false);
@@ -180,6 +207,12 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
       return next;
     });
   };
+
+  const pinnedGroups = useMemo(
+    () =>
+      PINNED_GROUP_NAMES.filter((name) => groups.some((g) => g.name === name)),
+    [groups]
+  );
 
   const modalGroups = useMemo(() => {
     const q = groupFilter.trim().toLowerCase();
@@ -238,11 +271,11 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
             />
           </div>
 
-          {currentUser.is_admin && (
-            tab === "users" ? (
+          {currentUser.is_admin &&
+            (tab === "users" ? (
               <button
                 onClick={() => {
-                  setError("");
+                  resetUserForm();
                   setShowAddUser(true);
                 }}
                 className="liquid-btn-primary flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold"
@@ -253,7 +286,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
             ) : (
               <button
                 onClick={() => {
-                  setError("");
+                  setModalError("");
                   setShowAddGroup(true);
                 }}
                 className="liquid-btn-primary flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-semibold"
@@ -261,8 +294,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                 <Plus className="h-4 w-4" />
                 Add Group
               </button>
-            )
-          )}
+            ))}
         </div>
       </div>
 
@@ -383,52 +415,85 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
       {showAddUser && (
         <Modal
           title={
-            <>
-              <UserPlus className="h-5 w-5 text-white" />
-              <span>Create Linux User</span>
-            </>
+            <div className="flex items-center gap-3">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-orange-400/35 bg-orange-500/15 text-orange-300 shadow-[0_0_18px_rgba(249,115,22,0.25)]">
+                <UserPlus className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="text-base font-semibold text-white">
+                  Create Linux User
+                </div>
+                <div className="text-xs font-normal text-zinc-400">
+                  Configure account credentials, shell, and group access
+                </div>
+              </div>
+            </div>
           }
           onClose={() => setShowAddUser(false)}
           maxWidthClass="max-w-2xl"
         >
           <form onSubmit={handleCreateUser} className="space-y-4 text-sm">
+            {modalError && (
+              <div className="rounded-xl border border-red-400/30 bg-red-500/15 px-3.5 py-2.5 text-xs text-red-200">
+                {modalError}
+              </div>
+            )}
+
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-zinc-300">
                   Username *
                 </label>
-                <input
-                  value={newUsername}
-                  onChange={(e) => setNewUsername(e.target.value)}
-                  placeholder="e.g. devops"
-                  required
-                  autoFocus
-                  className="w-full rounded-xl border border-white/15 bg-black/50 px-3.5 py-2.5 text-white outline-none focus:border-white/40"
-                />
+                <div className="relative">
+                  <User className="pointer-events-none absolute top-3 left-3.5 z-10 h-4 w-4 text-zinc-400" />
+                  <input
+                    value={newUsername}
+                    onChange={(e) => setNewUsername(e.target.value)}
+                    placeholder="e.g. john"
+                    required
+                    autoFocus
+                    className="w-full rounded-xl border border-white/20 bg-white/[0.06] py-2.5 pr-3.5 pl-10 text-white placeholder-zinc-500 outline-none transition focus:border-orange-400/80 focus:ring-2 focus:ring-orange-400/20"
+                  />
+                </div>
               </div>
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-zinc-300">
                   Password
                 </label>
-                <input
-                  type="password"
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  placeholder="Optional"
-                  className="w-full rounded-xl border border-white/15 bg-black/50 px-3.5 py-2.5 text-white outline-none focus:border-white/40"
-                />
+                <div className="relative">
+                  <Lock className="pointer-events-none absolute top-3 left-3.5 z-10 h-4 w-4 text-zinc-400" />
+                  <input
+                    type={showNewPassword ? "text" : "password"}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    placeholder="Optional"
+                    className="w-full rounded-xl border border-white/20 bg-white/[0.06] py-2.5 pr-10 pl-10 text-white placeholder-zinc-500 outline-none transition focus:border-orange-400/80 focus:ring-2 focus:ring-orange-400/20"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword((v) => !v)}
+                    className="absolute top-2.5 right-3 z-10 rounded p-0.5 text-zinc-400 hover:text-white"
+                    aria-label={showNewPassword ? "Hide password" : "Show password"}
+                  >
+                    {showNewPassword ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
               </div>
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-zinc-300">
-                  Login Shell (from /etc/shells)
+                  Login Shell
                 </label>
                 <select
                   value={newShell}
                   onChange={(e) => setNewShell(e.target.value)}
-                  className="w-full rounded-xl border border-white/15 bg-[#0a0a0d] px-3.5 py-2.5 text-white outline-none focus:border-white/40"
+                  className="w-full rounded-xl border border-white/20 bg-[#0d0d11] px-3.5 py-2.5 text-white outline-none focus:border-orange-400/80"
                 >
                   {shells.map((sh) => (
                     <option key={sh} value={sh}>
@@ -445,7 +510,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                   value={newHome}
                   onChange={(e) => setNewHome(e.target.value)}
                   placeholder={newUsername ? `/home/${newUsername}` : "/home/username"}
-                  className="w-full rounded-xl border border-white/15 bg-black/50 px-3.5 py-2.5 text-white outline-none focus:border-white/40"
+                  className="w-full rounded-xl border border-white/20 bg-white/[0.06] px-3.5 py-2.5 text-white placeholder-zinc-500 outline-none focus:border-orange-400/80"
                 />
               </div>
             </div>
@@ -458,9 +523,13 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                 <select
                   value={newPrimaryGroup}
                   onChange={(e) => setNewPrimaryGroup(e.target.value)}
-                  className="w-full rounded-xl border border-white/15 bg-[#0a0a0d] px-3.5 py-2.5 text-white outline-none focus:border-white/40"
+                  className="w-full rounded-xl border border-white/20 bg-[#0d0d11] px-3.5 py-2.5 text-white outline-none focus:border-orange-400/80"
                 >
-                  <option value="">Default (create user group)</option>
+                  <option value="">
+                    {createPersonalGroup
+                      ? "Auto (create personal group)"
+                      : "Default (system users group)"}
+                  </option>
                   {groups.map((g) => (
                     <option key={g.name} value={g.name}>
                       {g.name} (GID {g.gid})
@@ -476,24 +545,73 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                   value={newComment}
                   onChange={(e) => setNewComment(e.target.value)}
                   placeholder="Optional"
-                  className="w-full rounded-xl border border-white/15 bg-black/50 px-3.5 py-2.5 text-white outline-none focus:border-white/40"
+                  className="w-full rounded-xl border border-white/20 bg-white/[0.06] px-3.5 py-2.5 text-white placeholder-zinc-500 outline-none focus:border-orange-400/80"
                 />
               </div>
             </div>
 
-            <div>
-              <div className="mb-1.5 flex items-center justify-between">
-                <label className="text-xs font-medium text-zinc-300">
-                  Supplementary Groups ({selectedExtraGroups.size} selected)
-                </label>
+            {/* Pinned Quick Roles + Selected Chips + All Groups */}
+            <div className="space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-medium text-zinc-300">
+                  Supplementary Groups
+                </span>
                 <input
                   value={groupFilter}
                   onChange={(e) => setGroupFilter(e.target.value)}
                   placeholder="Filter groups..."
-                  className="w-44 rounded-lg border border-white/15 bg-black/50 px-2.5 py-1 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/35"
+                  className="w-44 rounded-lg border border-white/15 bg-black/50 px-2.5 py-1 text-xs text-white placeholder-zinc-500 outline-none focus:border-orange-400/70"
                 />
               </div>
-              <div className="grid max-h-36 grid-cols-2 gap-1.5 overflow-y-auto rounded-xl border border-white/10 bg-black/40 p-2.5 sm:grid-cols-3">
+
+              {pinnedGroups.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="mr-1 text-[11px] text-zinc-400">Quick Roles:</span>
+                  {pinnedGroups.map((gName) => {
+                    const active = selectedExtraGroups.has(gName);
+                    const isAdminRole = gName === "sudo" || gName === "wheel";
+                    return (
+                      <button
+                        key={gName}
+                        type="button"
+                        onClick={() => toggleExtraGroup(gName)}
+                        className={`rounded-full border px-2.5 py-0.5 text-xs font-medium transition ${
+                          active
+                            ? isAdminRole
+                              ? "border-orange-400/60 bg-orange-500/25 text-orange-200"
+                              : "border-white/40 bg-white/20 text-white"
+                            : "border-white/15 bg-white/[0.04] text-zinc-300 hover:bg-white/10"
+                        }`}
+                      >
+                        {active ? "✓ " : "+ "}
+                        {gName}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {selectedExtraGroups.size > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {Array.from(selectedExtraGroups).map((gName) => (
+                    <span
+                      key={gName}
+                      className="inline-flex items-center gap-1 rounded-md border border-white/20 bg-white/10 px-2 py-0.5 text-xs text-white"
+                    >
+                      {gName}
+                      <button
+                        type="button"
+                        onClick={() => toggleExtraGroup(gName)}
+                        className="text-zinc-400 hover:text-white"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <div className="grid max-h-32 grid-cols-2 gap-1.5 overflow-y-auto rounded-xl border border-white/10 bg-black/40 p-2.5 sm:grid-cols-3">
                 {modalGroups.map((g) => {
                   const checked = selectedExtraGroups.has(g.name);
                   return (
@@ -509,7 +627,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                         type="checkbox"
                         checked={checked}
                         onChange={() => toggleExtraGroup(g.name)}
-                        className="accent-white"
+                        className="accent-orange-500"
                       />
                       <span className="truncate">{g.name}</span>
                     </label>
@@ -518,28 +636,34 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
               </div>
             </div>
 
-            <label className="flex cursor-pointer items-center gap-2.5 text-sm text-zinc-300">
-              <input
-                type="checkbox"
+            {/* Clean Toggle Switches */}
+            <div className="flex flex-wrap items-center gap-6 pt-1">
+              <ToggleSwitch
                 checked={createHome}
-                onChange={(e) => setCreateHome(e.target.checked)}
-                className="accent-white"
+                onChange={setCreateHome}
+                label="Create home directory"
               />
-              Create home directory (-m)
-            </label>
+              {!newPrimaryGroup && (
+                <ToggleSwitch
+                  checked={createPersonalGroup}
+                  onChange={setCreatePersonalGroup}
+                  label="Create personal primary group"
+                />
+              )}
+            </div>
 
             <div className="flex justify-end gap-2.5 border-t border-white/10 pt-3">
               <button
                 type="button"
                 onClick={() => setShowAddUser(false)}
-                className="rounded-xl border border-white/15 bg-white/[0.05] px-5 py-2.5 text-sm font-medium text-zinc-300 hover:bg-white/10"
+                className="rounded-xl border border-white/15 bg-white/[0.05] px-5 py-2.5 text-xs font-medium text-zinc-300 transition hover:bg-white/10"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={submitting}
-                className="liquid-btn-primary rounded-xl px-5 py-2.5 text-sm font-semibold disabled:opacity-60"
+                className="rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-5 py-2.5 text-xs font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_6px_20px_rgba(249,115,22,0.35)] transition hover:brightness-110 disabled:opacity-60"
               >
                 {submitting ? "Creating..." : "Create User"}
               </button>
@@ -552,33 +676,42 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
       {showAddGroup && (
         <Modal
           title={
-            <>
-              <Shield className="h-5 w-5 text-white" />
-              <span>Create Linux Group</span>
-            </>
+            <div className="flex items-center gap-3">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-orange-400/35 bg-orange-500/15 text-orange-300">
+                <Shield className="h-5 w-5" />
+              </div>
+              <span className="text-base font-semibold text-white">
+                Create Linux Group
+              </span>
+            </div>
           }
           onClose={() => setShowAddGroup(false)}
           maxWidthClass="max-w-sm"
         >
           <form onSubmit={handleCreateGroup} className="space-y-3 text-sm">
+            {modalError && (
+              <div className="rounded-xl border border-red-400/30 bg-red-500/15 px-3.5 py-2.5 text-xs text-red-200">
+                {modalError}
+              </div>
+            )}
             <div>
-              <label className="mb-1 block text-xs text-zinc-400">Group Name *</label>
+              <label className="mb-1 block text-xs text-zinc-300">Group Name *</label>
               <input
                 value={newGroupName}
                 onChange={(e) => setNewGroupName(e.target.value)}
                 placeholder="e.g. developers"
                 required
                 autoFocus
-                className="w-full rounded-xl border border-white/15 bg-black/50 px-3 py-2 text-white outline-none focus:border-white/40"
+                className="w-full rounded-xl border border-white/20 bg-white/[0.06] px-3.5 py-2.5 text-white outline-none focus:border-orange-400/80"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs text-zinc-400">GID (optional)</label>
+              <label className="mb-1 block text-xs text-zinc-300">GID (optional)</label>
               <input
                 value={newGroupGID}
                 onChange={(e) => setNewGroupGID(e.target.value)}
                 placeholder="Auto-assigned"
-                className="w-full rounded-xl border border-white/15 bg-black/50 px-3 py-2 text-white outline-none focus:border-white/40"
+                className="w-full rounded-xl border border-white/20 bg-white/[0.06] px-3.5 py-2.5 text-white outline-none focus:border-orange-400/80"
               />
             </div>
             <div className="flex justify-end gap-2 pt-2">
@@ -592,7 +725,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
               <button
                 type="submit"
                 disabled={submitting}
-                className="liquid-btn-primary rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-60"
+                className="rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-4 py-2 text-xs font-semibold text-white shadow-[0_4px_16px_rgba(249,115,22,0.35)] transition hover:brightness-110 disabled:opacity-60"
               >
                 {submitting ? "Creating..." : "Create Group"}
               </button>
@@ -601,5 +734,38 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
         </Modal>
       )}
     </div>
+  );
+}
+
+function ToggleSwitch({
+  checked,
+  onChange,
+  label,
+}: {
+  checked: boolean;
+  onChange: (val: boolean) => void;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={() => onChange(!checked)}
+      className="flex items-center gap-2.5 text-xs text-zinc-200"
+    >
+      <span
+        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition ${
+          checked
+            ? "border-orange-400/70 bg-orange-500"
+            : "border-white/20 bg-white/10"
+        }`}
+      >
+        <span
+          className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white transition ${
+            checked ? "translate-x-4" : "translate-x-1"
+          }`}
+        />
+      </span>
+      <span>{label}</span>
+    </button>
   );
 }
