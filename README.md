@@ -12,15 +12,34 @@ A lightweight, Cockpit-inspired Linux administration web console built with **Go
 - **Users & Groups:** Inspect, create, edit, and delete Linux users and groups (with installed `/etc/shells` selection, quick role pills, and optional personal group creation).
 - **Security Hardening:** Per-IP token-bucket rate limiting, login/sudo brute-force lockout, `X-Frame-Options: DENY`, strict CSP, same-origin CSRF & WebSocket origin checks, and request body size caps.
 
-## Quick Start (Ubuntu / Debian / WSL2)
+## Quick Start
 
-### Prerequisites
+### 1. Install Prerequisites
+
+#### Debian / Ubuntu (apt)
 ```bash
 sudo apt update && sudo apt install -y golang-go libpam0g-dev gcc make
-# Plus Bun (https://bun.sh) or Node.js/npm
+# Optional (for Networking & Firewall pages):
+sudo apt install -y network-manager firewalld
 ```
 
-### Build & Run
+#### RHEL / Fedora / Rocky / AlmaLinux (dnf)
+```bash
+sudo dnf install -y golang pam-devel gcc make
+# Optional (if not already installed):
+sudo dnf install -y NetworkManager firewalld
+```
+
+#### Arch Linux / Manjaro (pacman)
+```bash
+sudo pacman -Syu --needed go pam base-devel
+# Optional (for Networking & Firewall pages):
+sudo pacman -S --needed networkmanager firewalld
+```
+
+> Also install **[Bun](https://bun.sh)** (`curl -fsSL https://bun.sh/install | bash`) or **Node.js / npm** for building the frontend.
+
+### 2. Build & Run
 ```bash
 ./run.sh
 ```
