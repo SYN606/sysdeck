@@ -33,9 +33,17 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  // Add / Edit User Modal state
+  // Add User Modal state (create) vs Bottom Edit Bar state (edit)
   const [showAddUser, setShowAddUser] = useState(false);
   const [editingUser, setEditingUser] = useState<SystemUser | null>(null);
+  const [editPassword, setEditPassword] = useState("");
+  const [showEditPassword, setShowEditPassword] = useState(false);
+  const [editShell, setEditShell] = useState("");
+  const [editHome, setEditHome] = useState("");
+  const [editComment, setEditComment] = useState("");
+  const [editPrimaryGroup, setEditPrimaryGroup] = useState("");
+  const [editExtraGroups, setEditExtraGroups] = useState<Set<string>>(new Set());
+  const [editError, setEditError] = useState("");
   const [newUsername, setNewUsername] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [showNewPassword, setShowNewPassword] = useState(false);
@@ -103,17 +111,44 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
   const openEditUser = (u: SystemUser) => {
     const primaryGroupObj = groups.find((g) => g.gid === u.gid);
     setEditingUser(u);
-    setNewUsername(u.username);
-    setNewPassword("");
-    setShowNewPassword(false);
-    setNewShell(u.shell || (shells.includes("/bin/bash") ? "/bin/bash" : shells[0] ?? ""));
-    setNewHome(u.home_dir);
-    setNewComment(u.comment ?? "");
-    setNewPrimaryGroup(primaryGroupObj?.name ?? "");
-    setSelectedExtraGroups(new Set(u.groups ?? []));
-    setGroupFilter("");
-    setModalError("");
-    setShowAddUser(true);
+    setEditPassword("");
+    setShowEditPassword(false);
+    setEditShell(u.shell || (shells.includes("/bin/bash") ? "/bin/bash" : shells[0] ?? ""));
+    setEditHome(u.home_dir);
+    setEditComment(u.comment ?? "");
+    setEditPrimaryGroup(primaryGroupObj?.name ?? "");
+    setEditExtraGroups(new Set(u.groups ?? []));
+    setEditError("");
+  };
+
+  const handleUpdateUser = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingUser) return;
+    setEditError("");
+    setSubmitting(true);
+    try {
+      const res = await fetch("/api/system/users", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: editingUser.username,
+          password: editPassword,
+          shell: editShell,
+          home_dir: editHome,
+          comment: editComment,
+          primary_group: editPrimaryGroup,
+          groups: Array.from(editExtraGroups),
+        }),
+      });
+      if (!res.ok) {
+        setEditError(await res.text());
+        return;
+      }
+      setEditingUser(null);
+      loadData();
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const handleSaveUser = async (e: React.FormEvent) => {
@@ -121,33 +156,20 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
     setModalError("");
     setSubmitting(true);
     try {
-      const isEdit = editingUser !== null;
       const res = await fetch("/api/system/users", {
-        method: isEdit ? "PUT" : "POST",
+        method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(
-          isEdit
-            ? {
-                username: newUsername,
-                password: newPassword,
-                shell: newShell,
-                home_dir: newHome,
-                comment: newComment,
-                primary_group: newPrimaryGroup,
-                groups: Array.from(selectedExtraGroups),
-              }
-            : {
-                username: newUsername,
-                password: newPassword,
-                shell: newShell,
-                home_dir: newHome || undefined,
-                comment: newComment,
-                primary_group: newPrimaryGroup,
-                groups: Array.from(selectedExtraGroups),
-                create_home: createHome,
-                no_user_group: !newPrimaryGroup && !createPersonalGroup,
-              }
-        ),
+        body: JSON.stringify({
+          username: newUsername,
+          password: newPassword,
+          shell: newShell,
+          home_dir: newHome || undefined,
+          comment: newComment,
+          primary_group: newPrimaryGroup,
+          groups: Array.from(selectedExtraGroups),
+          create_home: createHome,
+          no_user_group: !newPrimaryGroup && !createPersonalGroup,
+        }),
       });
       if (!res.ok) {
         setModalError(await res.text());
@@ -377,10 +399,17 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
               </tr>
             </thead>
             <tbody>
-              {filteredUsers.map((u) => (
+              {filteredUsers.map((u) => {
+                const isSelected = editingUser?.username === u.username;
+                return (
                 <tr
                   key={`${u.username}-${u.uid}`}
-                  className="border-b border-white/[0.05] hover:bg-white/[0.05]"
+                  onClick={() => {
+                    if (currentUser.is_admin) openEditUser(u);
+                  }}
+                  className={`border-b border-white/[0.05] transition ${
+                    currentUser.is_admin ? "cursor-pointer hover:bg-white/[0.07]" : "hover:bg-white/[0.04]"
+                  } ${isSelected ? "bg-white/[0.11]" : ""}`}
                 >
                   <td className="px-3.5 py-2.5 font-medium text-white">
                     {u.username}
@@ -400,7 +429,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                     {u.shell}
                   </td>
                   {currentUser.is_admin && (
-                    <td className="px-3.5 py-2.5 text-right">
+                    <td className="px-3.5 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
                       <div className="inline-flex items-center gap-1">
                         <button
                           onClick={() => openEditUser(u)}
@@ -422,7 +451,8 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                     </td>
                   )}
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         ) : (
@@ -470,7 +500,167 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
         )}
       </div>
 
-      {/* Add / Edit User Modal */}
+      {/* Bottom Edit User Bar (opens when clicking a user row in Admin mode) */}
+      {tab === "users" && editingUser && currentUser.is_admin && (
+        <form
+          onSubmit={handleUpdateUser}
+          className="border-t border-white/15 bg-black/55 px-5 py-4 backdrop-blur-xl"
+        >
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/20 bg-white/10 text-white">
+                <User className="h-4 w-4" />
+              </div>
+              <div>
+                <div className="text-sm font-semibold text-white">
+                  Edit User: {editingUser.username}
+                </div>
+                <div className="text-[11px] text-zinc-400">
+                  UID {editingUser.uid} · GID {editingUser.gid}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              {editingUser.uid !== 0 && editingUser.username !== currentUser.username && (
+                <button
+                  type="button"
+                  onClick={() => handleDeleteUser(editingUser.username)}
+                  className="flex items-center gap-1 rounded-lg border border-red-400/30 bg-red-500/15 px-3 py-1.5 text-xs font-medium text-red-200 hover:bg-red-500/25"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={submitting}
+                className="liquid-btn-primary rounded-lg px-4 py-1.5 text-xs font-semibold disabled:opacity-60"
+              >
+                {submitting ? "Saving..." : "Save Changes"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditingUser(null)}
+                className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+                title="Close edit bar"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+
+          {editError && (
+            <div className="mb-3 rounded-lg border border-red-400/30 bg-red-500/15 px-3 py-2 text-xs text-red-200">
+              {editError}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <div>
+              <label className="mb-1 block text-[11px] text-zinc-400">New Password</label>
+              <div className="relative">
+                <input
+                  type={showEditPassword ? "text" : "password"}
+                  value={editPassword}
+                  onChange={(e) => setEditPassword(e.target.value)}
+                  placeholder="Keep current"
+                  className="w-full rounded-lg border border-white/15 bg-white/[0.06] py-1.5 pr-8 pl-3 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/40"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowEditPassword((v) => !v)}
+                  className="absolute top-1.5 right-2 text-zinc-400 hover:text-white"
+                >
+                  {showEditPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] text-zinc-400">Login Shell</label>
+              <select
+                value={editShell}
+                onChange={(e) => setEditShell(e.target.value)}
+                className="w-full rounded-lg border border-white/15 bg-[#0d0d11] px-2.5 py-1.5 text-xs text-white outline-none focus:border-white/40"
+              >
+                {shells.map((sh) => (
+                  <option key={sh} value={sh}>
+                    {sh}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] text-zinc-400">Home Directory</label>
+              <input
+                value={editHome}
+                onChange={(e) => setEditHome(e.target.value)}
+                className="w-full rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1.5 font-mono text-xs text-white outline-none focus:border-white/40"
+              />
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] text-zinc-400">Primary Group</label>
+              <select
+                value={editPrimaryGroup}
+                onChange={(e) => setEditPrimaryGroup(e.target.value)}
+                className="w-full rounded-lg border border-white/15 bg-[#0d0d11] px-2.5 py-1.5 text-xs text-white outline-none focus:border-white/40"
+              >
+                {groups.map((g) => (
+                  <option key={g.name} value={g.name}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1 block text-[11px] text-zinc-400">Comment</label>
+              <input
+                value={editComment}
+                onChange={(e) => setEditComment(e.target.value)}
+                placeholder="Optional"
+                className="w-full rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/40"
+              />
+            </div>
+          </div>
+
+          {pinnedGroups.length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+              <span className="mr-1 text-[11px] text-zinc-400">Groups:</span>
+              {pinnedGroups.map((gName) => {
+                const active = editExtraGroups.has(gName);
+                return (
+                  <button
+                    key={gName}
+                    type="button"
+                    onClick={() =>
+                      setEditExtraGroups((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(gName)) next.delete(gName);
+                        else next.add(gName);
+                        return next;
+                      })
+                    }
+                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
+                      active
+                        ? "liquid-btn-primary"
+                        : "border-white/15 bg-white/[0.04] text-zinc-300 hover:bg-white/10"
+                    }`}
+                  >
+                    {active ? "✓ " : "+ "}
+                    {gName}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </form>
+      )}
+
+      {/* Add User Modal */}
       {showAddUser && (
         <Modal
           title={

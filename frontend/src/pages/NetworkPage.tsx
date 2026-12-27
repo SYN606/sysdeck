@@ -5,11 +5,13 @@ import {
   Copy,
   Globe,
   Network,
+  Pencil,
   Power,
   RefreshCw,
   Terminal,
   Wifi,
 } from "lucide-react";
+import Modal from "../components/Modal";
 import type { UserIdentity } from "../types";
 
 interface NetworkDevice {
@@ -58,6 +60,17 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
   const [applyingNetplan, setApplyingNetplan] = useState(false);
   const [error, setError] = useState("");
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
+
+  // Edit Connection modal state
+  const [editingConn, setEditingConn] = useState<string | null>(null);
+  const [connMethod, setConnMethod] = useState<"auto" | "manual">("auto");
+  const [connAddresses, setConnAddresses] = useState("");
+  const [connGateway, setConnGateway] = useState("");
+  const [connDNS, setConnDNS] = useState("");
+  const [connAutoconnect, setConnAutoconnect] = useState(true);
+  const [connApplyNow, setConnApplyNow] = useState(true);
+  const [connError, setConnError] = useState("");
+  const [savingConn, setSavingConn] = useState(false);
 
   const loadStatus = useCallback(async () => {
     setLoading(true);
@@ -110,6 +123,53 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
       loadStatus();
     } finally {
       setApplyingNetplan(false);
+    }
+  };
+
+  const openEditConnection = async (name: string) => {
+    setConnError("");
+    setEditingConn(name);
+    const res = await fetch(`/api/network/connection?name=${encodeURIComponent(name)}`);
+    if (!res.ok) {
+      setConnError(await res.text());
+      return;
+    }
+    const d = await res.json();
+    setConnMethod(d.method === "manual" ? "manual" : "auto");
+    setConnAddresses(d.addresses ?? "");
+    setConnGateway(d.gateway ?? "");
+    setConnDNS(d.dns ?? "");
+    setConnAutoconnect(Boolean(d.autoconnect));
+    setConnApplyNow(true);
+  };
+
+  const handleSaveConnection = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingConn) return;
+    setSavingConn(true);
+    setConnError("");
+    try {
+      const res = await fetch("/api/network/connection", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: editingConn,
+          method: connMethod,
+          addresses: connAddresses,
+          gateway: connGateway,
+          dns: connDNS,
+          autoconnect: connAutoconnect,
+          apply_now: connApplyNow,
+        }),
+      });
+      if (!res.ok) {
+        setConnError(await res.text());
+        return;
+      }
+      setEditingConn(null);
+      loadStatus();
+    } finally {
+      setSavingConn(false);
     }
   };
 
@@ -338,19 +398,28 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
                   </td>
                   {currentUser.is_admin && (
                     <td className="px-3.5 py-2.5 text-right">
-                      <button
-                        onClick={() =>
-                          runAction(
-                            c.active
-                              ? "/api/network/connection/down"
-                              : "/api/network/connection/up",
-                            { name: c.name }
-                          )
-                        }
-                        className="rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1 text-xs text-zinc-200 hover:bg-white/15"
-                      >
-                        {c.active ? "Bring Down" : "Bring Up"}
-                      </button>
+                      <div className="inline-flex items-center gap-1.5">
+                        <button
+                          onClick={() => openEditConnection(c.name)}
+                          title="Edit connection details"
+                          className="rounded-lg border border-white/15 bg-white/[0.06] p-1.5 text-zinc-200 hover:bg-white/15 hover:text-white"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          onClick={() =>
+                            runAction(
+                              c.active
+                                ? "/api/network/connection/down"
+                                : "/api/network/connection/up",
+                              { name: c.name }
+                            )
+                          }
+                          className="rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1 text-xs text-zinc-200 hover:bg-white/15"
+                        >
+                          {c.active ? "Bring Down" : "Bring Up"}
+                        </button>
+                      </div>
                     </td>
                   )}
                 </tr>
@@ -399,6 +468,133 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
             </table>
           </div>
         </section>
+      )}
+
+      {editingConn && (
+        <Modal
+          title={
+            <div className="flex items-center gap-2.5">
+              <Pencil className="h-4 w-4 text-orange-400" />
+              <span>Edit Connection: {editingConn}</span>
+            </div>
+          }
+          onClose={() => setEditingConn(null)}
+          maxWidthClass="max-w-md"
+        >
+          <form onSubmit={handleSaveConnection} className="space-y-4 text-sm">
+            {connError && (
+              <div className="rounded-xl border border-red-400/30 bg-red-500/15 px-3.5 py-2.5 text-xs text-red-200">
+                {connError}
+              </div>
+            )}
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-zinc-300">
+                IPv4 Configuration
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConnMethod("auto")}
+                  className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                    connMethod === "auto"
+                      ? "liquid-btn-primary"
+                      : "border-white/15 bg-white/[0.04] text-zinc-300 hover:bg-white/10"
+                  }`}
+                >
+                  Automatic (DHCP)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConnMethod("manual")}
+                  className={`rounded-xl border px-3 py-2 text-xs font-medium transition ${
+                    connMethod === "manual"
+                      ? "liquid-btn-primary"
+                      : "border-white/15 bg-white/[0.04] text-zinc-300 hover:bg-white/10"
+                  }`}
+                >
+                  Manual (Static)
+                </button>
+              </div>
+            </div>
+
+            {connMethod === "manual" && (
+              <>
+                <div>
+                  <label className="mb-1 block text-xs text-zinc-300">
+                    IPv4 Address / CIDR *
+                  </label>
+                  <input
+                    value={connAddresses}
+                    onChange={(e) => setConnAddresses(e.target.value)}
+                    placeholder="e.g. 192.168.1.50/24"
+                    required
+                    className="w-full rounded-xl border border-white/20 bg-white/[0.06] px-3.5 py-2 font-mono text-xs text-white outline-none focus:border-white/40"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-zinc-300">Gateway</label>
+                  <input
+                    value={connGateway}
+                    onChange={(e) => setConnGateway(e.target.value)}
+                    placeholder="e.g. 192.168.1.1"
+                    className="w-full rounded-xl border border-white/20 bg-white/[0.06] px-3.5 py-2 font-mono text-xs text-white outline-none focus:border-white/40"
+                  />
+                </div>
+              </>
+            )}
+
+            <div>
+              <label className="mb-1 block text-xs text-zinc-300">
+                DNS Servers (comma-separated)
+              </label>
+              <input
+                value={connDNS}
+                onChange={(e) => setConnDNS(e.target.value)}
+                placeholder="e.g. 1.1.1.1,8.8.8.8"
+                className="w-full rounded-xl border border-white/20 bg-white/[0.06] px-3.5 py-2 font-mono text-xs text-white outline-none focus:border-white/40"
+              />
+            </div>
+
+            <div className="flex flex-wrap gap-5 pt-1 text-xs text-zinc-300">
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={connAutoconnect}
+                  onChange={(e) => setConnAutoconnect(e.target.checked)}
+                  className="accent-orange-500"
+                />
+                Connect automatically
+              </label>
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={connApplyNow}
+                  onChange={(e) => setConnApplyNow(e.target.checked)}
+                  className="accent-orange-500"
+                />
+                Apply immediately
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-white/10 pt-3">
+              <button
+                type="button"
+                onClick={() => setEditingConn(null)}
+                className="rounded-xl border border-white/15 bg-white/[0.05] px-4 py-2 text-xs font-medium text-zinc-300 hover:bg-white/10"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingConn}
+                className="liquid-btn-primary rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-60"
+              >
+                {savingConn ? "Saving..." : "Save Connection"}
+              </button>
+            </div>
+          </form>
+        </Modal>
       )}
     </div>
   );

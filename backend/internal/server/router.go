@@ -149,6 +149,8 @@ func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 	mux.Handle("GET /api/metrics", requireAuth(http.HandlerFunc(metrics.HandleSnapshot)))
 	mux.Handle("GET /api/system/logs", requireAuth(http.HandlerFunc(metrics.HandleLogs)))
 	mux.Handle("GET /api/network/status", requireAuth(http.HandlerFunc(network.HandleStatus)))
+	mux.Handle("GET /api/network/connection", requireAuth(http.HandlerFunc(network.HandleConnectionDetails)))
+	mux.Handle("PUT /api/network/connection", requireAuth(http.HandlerFunc(network.HandleConnectionUpdate)))
 	mux.Handle("POST /api/network/netplan/use-nm", requireAuth(http.HandlerFunc(network.HandleNetplanUseNM)))
 	mux.Handle("POST /api/network/connection/up", requireAuth(network.HandleConnectionAction("up")))
 	mux.Handle("POST /api/network/connection/down", requireAuth(network.HandleConnectionAction("down")))

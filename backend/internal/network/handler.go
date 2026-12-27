@@ -338,3 +338,121 @@ func HandleDeviceAction(action string) http.HandlerFunc {
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
 	}
 }
+
+// HandleConnectionDetails returns IPv4 & autoconnect settings for a named connection.
+func HandleConnectionDetails(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSpace(r.URL.Query().Get("name"))
+	if name == "" {
+		http.Error(w, "connection name is required", http.StatusBadRequest)
+		return
+	}
+
+	out, err := exec.Command(
+		"nmcli", "-t", "-f",
+		"ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,connection.autoconnect",
+		"connection", "show", name,
+	).Output()
+	if err != nil {
+		http.Error(w, "failed to read connection details", http.StatusBadRequest)
+		return
+	}
+
+	details := map[string]any{
+		"name":        name,
+		"method":      "auto",
+		"addresses":   "",
+		"gateway":     "",
+		"dns":         "",
+		"autoconnect": true,
+	}
+
+	for _, line := range strings.Split(string(out), "\n") {
+		k, v, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		v = strings.TrimSpace(v)
+		switch k {
+		case "ipv4.method":
+			if v != "" {
+				details["method"] = v
+			}
+		case "ipv4.addresses":
+			details["addresses"] = v
+		case "ipv4.gateway":
+			details["gateway"] = v
+		case "ipv4.dns":
+			details["dns"] = v
+		case "connection.autoconnect":
+			details["autoconnect"] = v == "yes"
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(details)
+}
+
+type updateConnectionRequest struct {
+	Name        string `json:"name"`
+	Method      string `json:"method"` // "auto" or "manual"
+	Addresses   string `json:"addresses"`
+	Gateway     string `json:"gateway"`
+	DNS         string `json:"dns"`
+	Autoconnect bool   `json:"autoconnect"`
+	ApplyNow    bool   `json:"apply_now"`
+}
+
+// HandleConnectionUpdate modifies a NetworkManager connection's IPv4 & autoconnect settings (Admin required).
+func HandleConnectionUpdate(w http.ResponseWriter, r *http.Request) {
+	caller, _ := auth.UserFromContext(r.Context())
+	if !caller.IsAdmin {
+		http.Error(w, "administrative (sudo) access required", http.StatusForbidden)
+		return
+	}
+
+	var req updateConnectionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
+		http.Error(w, "connection name is required", http.StatusBadRequest)
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	method := strings.TrimSpace(req.Method)
+	if method != "manual" {
+		method = "auto"
+	}
+
+	autoStr := "no"
+	if req.Autoconnect {
+		autoStr = "yes"
+	}
+
+	args := []string{"connection", "modify", name, "connection.autoconnect", autoStr, "ipv4.method", method}
+	if method == "manual" {
+		args = append(args,
+			"ipv4.addresses", strings.TrimSpace(req.Addresses),
+			"ipv4.gateway", strings.TrimSpace(req.Gateway),
+			"ipv4.dns", strings.TrimSpace(req.DNS),
+		)
+	} else {
+		args = append(args,
+			"ipv4.addresses", "",
+			"ipv4.gateway", "",
+			"ipv4.dns", strings.TrimSpace(req.DNS),
+		)
+	}
+
+	if out, err := exec.Command("nmcli", args...).CombinedOutput(); err != nil {
+		http.Error(w, strings.TrimSpace(string(out)), http.StatusBadRequest)
+		return
+	}
+
+	if req.ApplyNow {
+		if out, err := exec.Command("nmcli", "connection", "up", name).CombinedOutput(); err != nil {
+			http.Error(w, "saved, but failed to bring connection up: "+strings.TrimSpace(string(out)), http.StatusBadRequest)
+			return
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]string{"status": "updated"})
+}

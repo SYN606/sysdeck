@@ -4,6 +4,7 @@ import { Navigate, Route, Routes } from "react-router-dom";
 import Layout from "./components/Layout";
 import OsLogo from "./components/OsLogo";
 import LoginPage from "./pages/LoginPage";
+import { applyDistroTheme } from "./utils/distroTheme";
 import type { UserIdentity } from "./types";
 
 const OverviewPage = lazy(() => import("./pages/OverviewPage"));
@@ -33,6 +34,7 @@ export default function App() {
       .then((res) => (res.ok ? res.json() : null))
       .then((host) => {
         if (!host) return;
+        applyDistroTheme(host.os_id, host.os_id_like);
         if (host.hostname) {
           document.title = `SysDeck · ${host.hostname}`;
         }

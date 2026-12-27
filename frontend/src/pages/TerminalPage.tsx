@@ -36,6 +36,9 @@ export default function TerminalPage() {
 
   useEffect(() => {
     if (!containerRef.current) return;
+    const brandCursor =
+      getComputedStyle(document.documentElement).getPropertyValue("--brand-1").trim() ||
+      "#f97316";
     const term = new Terminal({
       cursorBlink: true,
       fontSize,
@@ -44,8 +47,8 @@ export default function TerminalPage() {
       theme: {
         background: "#07070a",
         foreground: "#f4f4f5",
-        cursor: "#f97316",
-        selectionBackground: "rgba(249, 115, 22, 0.25)",
+        cursor: brandCursor,
+        selectionBackground: "rgba(255, 255, 255, 0.22)",
       },
     });
     const fit = new FitAddon();
