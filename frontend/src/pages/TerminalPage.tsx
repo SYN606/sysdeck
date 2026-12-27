@@ -42,10 +42,10 @@ export default function TerminalPage() {
       fontFamily:
         '"FiraCode Nerd Font Mono", "FiraCode Nerd Font", "Fira Code", monospace',
       theme: {
-        background: "#070709",
+        background: "#07070a",
         foreground: "#f4f4f5",
-        cursor: "#ffffff",
-        selectionBackground: "rgba(255, 255, 255, 0.22)",
+        cursor: "#f97316",
+        selectionBackground: "rgba(249, 115, 22, 0.25)",
       },
     });
     const fit = new FitAddon();

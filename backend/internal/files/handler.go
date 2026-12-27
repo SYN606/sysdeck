@@ -97,6 +97,7 @@ func HandleList(w http.ResponseWriter, r *http.Request) {
 		"path":    cleanPath,
 		"parent":  parent,
 		"entries": items,
+		"disk":    readDiskStats(cleanPath),
 	})
 }
 

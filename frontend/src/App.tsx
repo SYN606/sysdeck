@@ -1,12 +1,16 @@
 import { Suspense, lazy, useEffect, useState } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { Navigate, Route, Routes } from "react-router-dom";
 import Layout from "./components/Layout";
+import OsLogo from "./components/OsLogo";
 import LoginPage from "./pages/LoginPage";
 import type { UserIdentity } from "./types";
 
 const OverviewPage = lazy(() => import("./pages/OverviewPage"));
 const FilesPage = lazy(() => import("./pages/FilesPage"));
 const TerminalPage = lazy(() => import("./pages/TerminalPage"));
+const NetworkPage = lazy(() => import("./pages/NetworkPage"));
+const FirewallPage = lazy(() => import("./pages/FirewallPage"));
 const UsersPage = lazy(() => import("./pages/UsersPage"));
 
 function PageFallback() {
@@ -24,6 +28,30 @@ export default function App() {
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => setUser(data))
       .finally(() => setCheckingAuth(false));
+
+    fetch("/api/auth/host")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((host) => {
+        if (!host) return;
+        if (host.hostname) {
+          document.title = `SysDeck · ${host.hostname}`;
+        }
+        let svg = renderToStaticMarkup(
+          <OsLogo osId={host.os_id} osIdLike={host.os_id_like} />
+        );
+        if (!svg.includes("xmlns=")) {
+          svg = svg.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
+        }
+        let link = document.querySelector<HTMLLinkElement>("link[rel='icon']");
+        if (!link) {
+          link = document.createElement("link");
+          link.rel = "icon";
+          link.type = "image/svg+xml";
+          document.head.appendChild(link);
+        }
+        link.href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
+      })
+      .catch(() => {});
   }, []);
 
   const handleLogout = async () => {
@@ -77,6 +105,26 @@ export default function App() {
             <Suspense fallback={<PageFallback />}>
               <TerminalPage />
             </Suspense>
+          }
+        />
+        <Route
+          path="network"
+          element={
+            user ? (
+              <Suspense fallback={<PageFallback />}>
+                <NetworkPage currentUser={user} />
+              </Suspense>
+            ) : null
+          }
+        />
+        <Route
+          path="firewall"
+          element={
+            user ? (
+              <Suspense fallback={<PageFallback />}>
+                <FirewallPage currentUser={user} />
+              </Suspense>
+            ) : null
           }
         />
         <Route

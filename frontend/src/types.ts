@@ -48,6 +48,7 @@ export interface SystemUser {
   comment: string;
   home_dir: string;
   shell: string;
+  groups?: string[] | null;
   is_system: boolean;
 }
 

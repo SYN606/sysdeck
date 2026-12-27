@@ -7,12 +7,16 @@ import (
 	"os"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/user/sysdeck/internal/auth"
 	"github.com/user/sysdeck/internal/config"
 	"github.com/user/sysdeck/internal/files"
+	"github.com/user/sysdeck/internal/firewall"
 	"github.com/user/sysdeck/internal/metrics"
+	"github.com/user/sysdeck/internal/network"
 	"github.com/user/sysdeck/internal/pty"
+	"github.com/user/sysdeck/internal/security"
 	"github.com/user/sysdeck/internal/users"
 )
 
@@ -25,10 +29,12 @@ type elevateRequest struct {
 	Password string `json:"password"`
 }
 
-// NewRouter wires public, authenticated, and static UI routes.
+// NewRouter wires public, authenticated, and static UI routes with security middleware.
 func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 	mux := http.NewServeMux()
 	requireAuth := auth.Middleware(cfg.JWTSecret)
+	rateLimiter := security.NewRateLimiter(25, 60)
+	bruteForce := security.NewBruteForceGuard(5, 5*time.Minute, 5*time.Minute)
 
 	// Public auth routes
 	mux.HandleFunc("GET /api/auth/host", func(w http.ResponseWriter, r *http.Request) {
@@ -44,17 +50,34 @@ func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 	})
 
 	mux.HandleFunc("POST /api/auth/login", func(w http.ResponseWriter, r *http.Request) {
+		ip := security.ClientIP(r)
+		if locked, rem := bruteForce.Check("login:" + ip); locked {
+			security.LockoutError(w, rem)
+			return
+		}
+
 		var req loginRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, "invalid request body", http.StatusBadRequest)
 			return
 		}
 
+		accountKey := "login:" + ip + ":" + req.Username
+		if locked, rem := bruteForce.Check(accountKey); locked {
+			security.LockoutError(w, rem)
+			return
+		}
+
 		user, err := auth.AuthenticatePAM(cfg.PAMService, req.Username, req.Password)
 		if err != nil {
+			bruteForce.RecordFailure("login:" + ip)
+			bruteForce.RecordFailure(accountKey)
 			http.Error(w, "invalid credentials", http.StatusUnauthorized)
 			return
 		}
+
+		bruteForce.Reset("login:" + ip)
+		bruteForce.Reset(accountKey)
 
 		token, err := auth.IssueToken(*user, cfg.JWTSecret, cfg.SessionTTL)
 		if err != nil {
@@ -81,15 +104,24 @@ func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 
 	mux.Handle("POST /api/auth/elevate", requireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, _ := auth.UserFromContext(r.Context())
+		ip := security.ClientIP(r)
+		elevateKey := "elevate:" + ip + ":" + user.Username
+		if locked, rem := bruteForce.Check(elevateKey); locked {
+			security.LockoutError(w, rem)
+			return
+		}
+
 		var req elevateRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, "invalid request body", http.StatusBadRequest)
 			return
 		}
 		if err := auth.VerifySudoPassword(cfg.PAMService, user.Username, req.Password); err != nil {
+			bruteForce.RecordFailure(elevateKey)
 			http.Error(w, err.Error(), http.StatusForbidden)
 			return
 		}
+		bruteForce.Reset(elevateKey)
 		user.IsAdmin = true
 		token, err := auth.IssueToken(user, cfg.JWTSecret, cfg.SessionTTL)
 		if err != nil {
@@ -116,8 +148,21 @@ func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 
 	mux.Handle("GET /api/metrics", requireAuth(http.HandlerFunc(metrics.HandleSnapshot)))
 	mux.Handle("GET /api/system/logs", requireAuth(http.HandlerFunc(metrics.HandleLogs)))
+	mux.Handle("GET /api/network/status", requireAuth(http.HandlerFunc(network.HandleStatus)))
+	mux.Handle("POST /api/network/netplan/use-nm", requireAuth(http.HandlerFunc(network.HandleNetplanUseNM)))
+	mux.Handle("POST /api/network/connection/up", requireAuth(network.HandleConnectionAction("up")))
+	mux.Handle("POST /api/network/connection/down", requireAuth(network.HandleConnectionAction("down")))
+	mux.Handle("POST /api/network/device/connect", requireAuth(network.HandleDeviceAction("connect")))
+	mux.Handle("POST /api/network/device/disconnect", requireAuth(network.HandleDeviceAction("disconnect")))
+	mux.Handle("GET /api/firewall/status", requireAuth(http.HandlerFunc(firewall.HandleStatus)))
+	mux.Handle("POST /api/firewall/port/add", requireAuth(firewall.HandlePortAction(true)))
+	mux.Handle("POST /api/firewall/port/remove", requireAuth(firewall.HandlePortAction(false)))
+	mux.Handle("POST /api/firewall/service/add", requireAuth(firewall.HandleServiceAction(true)))
+	mux.Handle("POST /api/firewall/service/remove", requireAuth(firewall.HandleServiceAction(false)))
+	mux.Handle("POST /api/firewall/zone", requireAuth(http.HandlerFunc(firewall.HandleSetZone)))
 	mux.Handle("GET /api/system/users-groups", requireAuth(http.HandlerFunc(users.HandleList)))
 	mux.Handle("POST /api/system/users", requireAuth(http.HandlerFunc(users.HandleCreateUser)))
+	mux.Handle("PUT /api/system/users", requireAuth(http.HandlerFunc(users.HandleUpdateUser)))
 	mux.Handle("DELETE /api/system/users", requireAuth(http.HandlerFunc(users.HandleDeleteUser)))
 	mux.Handle("POST /api/system/groups", requireAuth(http.HandlerFunc(users.HandleCreateGroup)))
 	mux.Handle("DELETE /api/system/groups", requireAuth(http.HandlerFunc(users.HandleDeleteGroup)))
@@ -153,5 +198,12 @@ func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 		})
 	}
 
-	return mux
+	// Global middleware chain: Security Headers -> Rate Limiter -> CSRF Origin Check -> Body Cap -> Router
+	return security.HeadersMiddleware(
+		rateLimiter.Middleware(
+			security.SameOriginMiddleware(
+				security.MaxBodyMiddleware(2 << 20)(mux),
+			),
+		),
+	)
 }

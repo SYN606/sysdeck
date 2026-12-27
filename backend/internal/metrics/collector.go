@@ -269,11 +269,12 @@ func readLastUpdate() string {
 
 func readLastLogin(username string) string {
 	if username == "" {
-		return "Current session"
+		return "No prior record"
 	}
+
+	// 1. Standard wtmp `last`
 	if out, err := exec.Command("last", "-n", "2", "-F", username).Output(); err == nil {
-		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-		for _, line := range lines {
+		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 			line = strings.TrimSpace(line)
 			if line == "" || strings.HasPrefix(line, "wtmp begins") {
 				continue
@@ -285,5 +286,34 @@ func readLastLogin(username string) string {
 			return line
 		}
 	}
-	return "Current session"
+
+	// 2. Modern `lastlog2` (Ubuntu 24.04+ / 26.04)
+	if out, err := exec.Command("lastlog2", "-u", username).Output(); err == nil {
+		lines := splitNonEmpty(string(out))
+		if len(lines) >= 2 && !strings.Contains(lines[1], "Never logged in") {
+			fields := strings.Fields(lines[1])
+			if len(fields) >= 4 {
+				return strings.Join(fields[1:min(len(fields), 6)], " ")
+			}
+		}
+	}
+
+	// 3. `who` active/recent terminal login (works in WSL2 minimal images)
+	if out, err := exec.Command("who").Output(); err == nil {
+		for _, line := range splitNonEmpty(string(out)) {
+			fields := strings.Fields(line)
+			if len(fields) >= 4 && fields[0] == username {
+				return fields[2] + " " + fields[3] + " (" + fields[1] + ")"
+			}
+		}
+	}
+
+	// 4. Fallback to stat on user's shell history or home dir mtime
+	if data, err := os.ReadFile("/tmp/sysdeck_last_login_" + username); err == nil {
+		if t := strings.TrimSpace(string(data)); t != "" {
+			return t
+		}
+	}
+
+	return "No prior record"
 }

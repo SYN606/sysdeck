@@ -7,10 +7,13 @@ import {
   ChevronRight,
   Copy,
   Download,
+  Eye,
+  EyeOff,
   FileArchive,
   FilePlus2,
   FolderOpen,
   FolderPlus,
+  HardDrive,
   Home,
   Info,
   LayoutGrid,
@@ -18,13 +21,16 @@ import {
   Pencil,
   RefreshCw,
   Search,
+  Settings,
   Trash2,
   Upload,
   X,
 } from "lucide-react";
+import ConfirmModal from "../components/ConfirmModal";
 import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
 import FileEditorPane from "../components/FileEditorPane";
 import FileIcon from "../components/FileIcon";
+import Modal from "../components/Modal";
 import PropertiesModal from "../components/PropertiesModal";
 import { formatBytes, formatDate } from "../utils/format";
 import type { FileEntry } from "../types";
@@ -33,19 +39,36 @@ interface FilesPageProps {
   homeDir: string;
 }
 
+interface DiskStats {
+  total_bytes: number;
+  used_bytes: number;
+  free_bytes: number;
+}
+
 type SortKey = "name" | "owner" | "size" | "mod_time";
 
 export default function FilesPage({ homeDir }: FilesPageProps) {
   const [path, setPath] = useState(homeDir);
   const [parent, setParent] = useState("");
   const [entries, setEntries] = useState<FileEntry[]>([]);
+  const [disk, setDisk] = useState<DiskStats | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
-  const [viewMode, setViewMode] = useState<"list" | "grid">("list");
+  const [viewMode, setViewMode] = useState<"list" | "grid">(() =>
+    localStorage.getItem("sysdeck_fm_view") === "grid" ? "grid" : "list"
+  );
+  const [showHidden, setShowHidden] = useState<boolean>(() =>
+    localStorage.getItem("sysdeck_fm_hidden") !== "false"
+  );
+  const [showSettings, setShowSettings] = useState(false);
+  const [editingPathBar, setEditingPathBar] = useState(false);
+  const [pathInput, setPathInput] = useState(homeDir);
   const [sortKey, setSortKey] = useState<SortKey>("name");
   const [sortAsc, setSortAsc] = useState(true);
   const [propsEntry, setPropsEntry] = useState<FileEntry | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<string[] | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [uploading, setUploading] = useState(false);
   const [dragActive, setDragActive] = useState(false);
@@ -65,6 +88,14 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
 
   const isDirty = editorPath !== null && editorContent !== savedContent;
 
+  useEffect(() => {
+    localStorage.setItem("sysdeck_fm_view", viewMode);
+  }, [viewMode]);
+
+  useEffect(() => {
+    localStorage.setItem("sysdeck_fm_hidden", String(showHidden));
+  }, [showHidden]);
+
   const loadDir = useCallback(async (targetPath: string) => {
     setLoading(true);
     setError("");
@@ -76,8 +107,10 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
       }
       const data = await res.json();
       setPath(data.path);
+      setPathInput(data.path);
       setParent(data.parent ?? "");
       setEntries(data.entries ?? []);
+      setDisk(data.disk ?? null);
       setSelected(new Set());
     } finally {
       setLoading(false);
@@ -176,16 +209,28 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
     else setError(await res.text());
   };
 
-  const handleDelete = async (entry: FileEntry) => {
-    if (!window.confirm(`Delete "${entry.name}"?`)) return;
-    const res = await fetch(`/api/files?path=${encodeURIComponent(entry.path)}`, {
-      method: "DELETE",
-    });
-    if (res.ok) {
-      if (editorPath === entry.path) setEditorPath(null);
+  const handleDelete = (entry: FileEntry) => {
+    setConfirmDelete([entry.path]);
+  };
+
+  const executeConfirmedDelete = async () => {
+    if (!confirmDelete || confirmDelete.length === 0) return;
+    setDeleting(true);
+    try {
+      for (const p of confirmDelete) {
+        const res = await fetch(`/api/files?path=${encodeURIComponent(p)}`, {
+          method: "DELETE",
+        });
+        if (!res.ok) {
+          setError(await res.text());
+          break;
+        }
+        if (editorPath === p) setEditorPath(null);
+      }
+      setConfirmDelete(null);
       loadDir(path);
-    } else {
-      setError(await res.text());
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -272,20 +317,10 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
     URL.revokeObjectURL(url);
   };
 
-  const handleBatchDelete = async () => {
+  const handleBatchDelete = () => {
     const paths = Array.from(selected);
     if (paths.length === 0) return;
-    if (!window.confirm(`Delete ${paths.length} selected item(s)?`)) return;
-    for (const p of paths) {
-      const res = await fetch(`/api/files?path=${encodeURIComponent(p)}`, {
-        method: "DELETE",
-      });
-      if (!res.ok) {
-        setError(await res.text());
-        break;
-      }
-    }
-    loadDir(path);
+    setConfirmDelete(paths);
   };
 
   const toggleSelect = (targetPath: string) => {
@@ -315,7 +350,11 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
 
   const sortedEntries = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = q ? entries.filter((e) => e.name.toLowerCase().includes(q)) : [...entries];
+    const list = entries.filter((e) => {
+      if (!showHidden && e.name.startsWith(".")) return false;
+      if (q && !e.name.toLowerCase().includes(q)) return false;
+      return true;
+    });
     list.sort((a, b) => {
       if (a.is_dir !== b.is_dir) return a.is_dir ? -1 : 1;
       let cmp = 0;
@@ -326,7 +365,13 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
       return sortAsc ? cmp : -cmp;
     });
     return list;
-  }, [entries, search, sortKey, sortAsc]);
+  }, [entries, search, showHidden, sortKey, sortAsc]);
+
+  const selectedEntries = useMemo(
+    () => sortedEntries.filter((e) => selected.has(e.path)),
+    [sortedEntries, selected]
+  );
+  const singleSelected = selectedEntries.length === 1 ? selectedEntries[0] : null;
 
   const allSelected =
     sortedEntries.length > 0 && sortedEntries.every((e) => selected.has(e.path));
@@ -344,12 +389,13 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
         { label: "Upload Files", icon: Upload, onClick: () => fileInputRef.current?.click() },
         { label: "New Folder", icon: FolderPlus, onClick: handleNewFolder, dividerBefore: true },
         { label: "New File", icon: FilePlus2, onClick: handleNewFile },
-        { label: "Refresh", icon: RefreshCw, onClick: () => loadDir(path), dividerBefore: true },
         {
-          label: viewMode === "list" ? "Switch to Grid View" : "Switch to List View",
-          icon: viewMode === "list" ? LayoutGrid : List,
-          onClick: () => setViewMode(viewMode === "list" ? "grid" : "list"),
+          label: showHidden ? "Hide Hidden Files" : "Show Hidden Files",
+          icon: showHidden ? EyeOff : Eye,
+          onClick: () => setShowHidden((v) => !v),
+          dividerBefore: true,
         },
+        { label: "Refresh", icon: RefreshCw, onClick: () => loadDir(path) },
       ];
     }
 
@@ -409,7 +455,7 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
     );
 
     return items;
-  }, [menuState, path, viewMode, selected, loadDir]);
+  }, [menuState, path, showHidden, selected, loadDir]);
 
   const SortIcon = sortAsc ? ArrowUpAZ : ArrowDownAZ;
 
@@ -424,7 +470,7 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
       }}
     >
       <div className="liquid-glass flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl">
-        {/* Toolbar */}
+        {/* Top Toolbar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-white/[0.03] px-4 py-2.5">
           <div className="flex items-center gap-1.5">
             <button
@@ -450,36 +496,93 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
               <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
             </button>
 
-            <div className="ml-2 flex items-center gap-1 overflow-x-auto rounded-lg border border-white/10 bg-black/40 px-3 py-1.5 text-sm">
-              <button
-                onClick={() => loadDir("/")}
-                className="rounded px-1 text-zinc-300 hover:bg-white/10"
+            {editingPathBar ? (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setEditingPathBar(false);
+                  if (pathInput.trim()) loadDir(pathInput.trim());
+                }}
+                className="ml-2 flex items-center"
               >
-                /
-              </button>
-              {breadcrumbs.map((b) => (
-                <div key={b.fullPath} className="flex items-center gap-1">
-                  <ChevronRight className="h-4 w-4 text-zinc-500" />
-                  <button
-                    onClick={() => loadDir(b.fullPath)}
-                    className="rounded px-1.5 py-0.5 text-zinc-100 hover:bg-white/10"
-                  >
-                    {b.name}
-                  </button>
-                </div>
-              ))}
-            </div>
+                <input
+                  value={pathInput}
+                  onChange={(e) => setPathInput(e.target.value)}
+                  onBlur={() => setEditingPathBar(false)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      setPathInput(path);
+                      setEditingPathBar(false);
+                    }
+                  }}
+                  autoFocus
+                  placeholder="/path/to/folder"
+                  className="w-72 rounded-lg border border-orange-400/70 bg-black/60 px-3 py-1.5 font-mono text-sm text-white outline-none focus:ring-2 focus:ring-orange-400/20"
+                />
+              </form>
+            ) : (
+              <div
+                onClick={(e) => {
+                  if (e.target === e.currentTarget) {
+                    setPathInput(path);
+                    setEditingPathBar(true);
+                  }
+                }}
+                title="Click empty area or pencil to type a custom path"
+                className="ml-2 flex items-center gap-1 overflow-x-auto rounded-lg border border-white/10 bg-black/40 px-3 py-1.5 text-sm"
+              >
+                <button
+                  onClick={() => loadDir("/")}
+                  className="rounded px-1 text-zinc-300 hover:bg-white/10"
+                >
+                  /
+                </button>
+                {breadcrumbs.map((b) => (
+                  <div key={b.fullPath} className="flex items-center gap-1">
+                    <ChevronRight className="h-4 w-4 text-zinc-500" />
+                    <button
+                      onClick={() => loadDir(b.fullPath)}
+                      className="rounded px-1.5 py-0.5 text-zinc-100 hover:bg-white/10"
+                    >
+                      {b.name}
+                    </button>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPathInput(path);
+                    setEditingPathBar(true);
+                  }}
+                  title="Enter custom path"
+                  className="ml-1 rounded p-1 text-zinc-500 hover:bg-white/10 hover:text-zinc-200"
+                >
+                  <Pencil className="h-3 w-3" />
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
             <div className="relative">
-              <Search className="pointer-events-none absolute top-2.5 left-2.5 h-4 w-4 text-zinc-500" />
+              <Search className="pointer-events-none absolute top-2.5 left-2.5 z-10 h-4 w-4 text-zinc-500" />
               <input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Filter..."
-                className="w-40 rounded-lg border border-white/10 bg-black/40 py-1.5 pr-3 pl-8 text-sm text-white placeholder-zinc-500 outline-none focus:border-white/35"
+                className="w-44 rounded-lg border border-white/10 bg-black/40 py-1.5 pr-8 pl-8 text-sm text-white placeholder-zinc-500 outline-none focus:border-orange-400/70"
               />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  title="Clear filter"
+                  aria-label="Clear filter"
+                  className="absolute top-2 right-2 z-10 rounded p-0.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
             </div>
 
             <button
@@ -519,14 +622,14 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
             <div className="flex overflow-hidden rounded-lg border border-white/15">
               <button
                 onClick={() => setViewMode("list")}
-                className={`p-2 ${viewMode === "list" ? "bg-white text-black" : "bg-white/[0.04] text-zinc-300"}`}
+                className={`p-2 transition ${viewMode === "list" ? "bg-gradient-to-r from-orange-500 to-amber-500 text-white" : "bg-white/[0.04] text-zinc-300 hover:bg-white/10"}`}
                 title="List view"
               >
                 <List className="h-4 w-4" />
               </button>
               <button
                 onClick={() => setViewMode("grid")}
-                className={`p-2 ${viewMode === "grid" ? "bg-white text-black" : "bg-white/[0.04] text-zinc-300"}`}
+                className={`p-2 transition ${viewMode === "grid" ? "bg-gradient-to-r from-orange-500 to-amber-500 text-white" : "bg-white/[0.04] text-zinc-300 hover:bg-white/10"}`}
                 title="Grid view"
               >
                 <LayoutGrid className="h-4 w-4" />
@@ -534,45 +637,6 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
             </div>
           </div>
         </div>
-
-        {/* Multi-select Batch Action Bar */}
-        {selected.size > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/15 bg-white/[0.07] px-4 py-2 text-xs">
-            <span className="font-semibold text-white">
-              {selected.size} item{selected.size > 1 ? "s" : ""} selected
-            </span>
-            <div className="flex items-center gap-2">
-              <button
-                onClick={handleBatchDownloadZip}
-                className="flex items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-2.5 py-1.5 font-medium text-white hover:bg-white/20"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Download (.zip)
-              </button>
-              <button
-                onClick={() => handleCompress(Array.from(selected))}
-                className="flex items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-2.5 py-1.5 font-medium text-white hover:bg-white/20"
-              >
-                <Archive className="h-3.5 w-3.5" />
-                Compress (.zip)
-              </button>
-              <button
-                onClick={handleBatchDelete}
-                className="flex items-center gap-1.5 rounded-lg border border-red-400/30 bg-red-500/15 px-2.5 py-1.5 font-medium text-red-200 hover:bg-red-500/25"
-              >
-                <Trash2 className="h-3.5 w-3.5" />
-                Delete Selected
-              </button>
-              <button
-                onClick={() => setSelected(new Set())}
-                className="rounded-lg p-1 text-zinc-300 hover:bg-white/10 hover:text-white"
-                title="Clear selection"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-        )}
 
         {error && (
           <div className="border-b border-red-400/25 bg-red-500/10 px-4 py-2 text-sm text-red-300">
@@ -584,7 +648,7 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
         <div className="flex min-h-0 flex-1 divide-x divide-white/10">
           <div
             className={`min-h-0 flex-1 overflow-auto p-2 transition ${
-              dragActive ? "ring-2 ring-inset ring-white/50 bg-white/[0.05]" : ""
+              dragActive ? "ring-2 ring-inset ring-orange-400/60 bg-orange-500/[0.05]" : ""
             }`}
             onDragOver={(e) => {
               e.preventDefault();
@@ -606,7 +670,7 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
                         type="checkbox"
                         checked={allSelected}
                         onChange={toggleSelectAll}
-                        className="accent-white"
+                        className="accent-orange-500"
                         aria-label="Select all"
                       />
                     </th>
@@ -631,13 +695,11 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
                         Modified {sortKey === "mod_time" && <SortIcon className="h-3.5 w-3.5" />}
                       </button>
                     </th>
-                    <th className="px-3.5 py-2.5 text-right font-medium">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {sortedEntries.map((entry) => {
                     const isChecked = selected.has(entry.path);
-                    const isZip = !entry.is_dir && entry.name.toLowerCase().endsWith(".zip");
                     return (
                       <tr
                         key={entry.path}
@@ -653,8 +715,8 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
                           e.stopPropagation();
                           setMenuState({ x: e.clientX, y: e.clientY, entry });
                         }}
-                        className={`group cursor-pointer border-b border-white/[0.05] transition hover:bg-white/[0.07] ${
-                          isChecked || editorPath === entry.path ? "bg-white/[0.12]" : ""
+                        className={`cursor-pointer border-b border-white/[0.05] transition hover:bg-white/[0.07] ${
+                          isChecked || editorPath === entry.path ? "bg-white/[0.11]" : ""
                         }`}
                       >
                         <td className="px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
@@ -662,7 +724,7 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
                             type="checkbox"
                             checked={isChecked}
                             onChange={() => toggleSelect(entry.path)}
-                            className="accent-white"
+                            className="accent-orange-500"
                           />
                         </td>
                         <td className="flex items-center gap-3 px-3.5 py-2.5 text-zinc-100">
@@ -680,50 +742,6 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
                         </td>
                         <td className="px-3.5 py-2.5 text-zinc-400">
                           {formatDate(entry.mod_time)}
-                        </td>
-                        <td
-                          className="px-3.5 py-2.5 text-right"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <div className="inline-flex items-center gap-1 opacity-70 transition group-hover:opacity-100">
-                            {isZip && (
-                              <button
-                                onClick={() => handleExtract(entry)}
-                                title="Extract .zip"
-                                className="rounded p-1 text-zinc-300 hover:bg-white/15 hover:text-white"
-                              >
-                                <FileArchive className="h-4 w-4" />
-                              </button>
-                            )}
-                            <button
-                              onClick={() => handleDownload(entry)}
-                              title={entry.is_dir ? "Download (.zip)" : "Download"}
-                              className="rounded p-1 text-zinc-300 hover:bg-white/15 hover:text-white"
-                            >
-                              <Download className="h-4 w-4" />
-                            </button>
-                            <button
-                              onClick={() => setPropsEntry(entry)}
-                              title="Properties"
-                              className="rounded p-1 text-zinc-300 hover:bg-white/15 hover:text-white"
-                            >
-                              <Info className="h-4 w-4" />
-                            </button>
-                            <button
-                              onClick={() => handleRename(entry)}
-                              title="Rename"
-                              className="rounded p-1 text-zinc-300 hover:bg-white/15 hover:text-white"
-                            >
-                              <Pencil className="h-4 w-4" />
-                            </button>
-                            <button
-                              onClick={() => handleDelete(entry)}
-                              title="Delete"
-                              className="rounded p-1 text-zinc-400 hover:bg-red-500/20 hover:text-red-300"
-                            >
-                              <Trash2 className="h-4 w-4" />
-                            </button>
-                          </div>
                         </td>
                       </tr>
                     );
@@ -746,9 +764,9 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
                         e.stopPropagation();
                         setMenuState({ x: e.clientX, y: e.clientY, entry });
                       }}
-                      className={`group relative flex cursor-pointer flex-col items-center gap-2 rounded-xl border p-3.5 text-center transition hover:bg-white/[0.08] ${
+                      className={`relative flex cursor-pointer flex-col items-center gap-2 rounded-xl border p-3.5 text-center transition hover:bg-white/[0.08] ${
                         isChecked || editorPath === entry.path
-                          ? "border-white/40 bg-white/[0.12]"
+                          ? "border-orange-400/50 bg-white/[0.12]"
                           : "border-white/10 bg-white/[0.02]"
                       }`}
                     >
@@ -757,18 +775,8 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
                         checked={isChecked}
                         onChange={() => toggleSelect(entry.path)}
                         onClick={(e) => e.stopPropagation()}
-                        className="absolute top-2 left-2 accent-white"
+                        className="absolute top-2 left-2 accent-orange-500"
                       />
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setPropsEntry(entry);
-                        }}
-                        title="Properties"
-                        className="absolute top-1.5 right-1.5 rounded p-1 text-zinc-400 opacity-0 transition group-hover:opacity-100 hover:bg-white/15 hover:text-white"
-                      >
-                        <Info className="h-4 w-4" />
-                      </button>
                       <FileIcon entry={entry} className="h-6 w-6" />
                       <span className="w-full truncate text-sm text-zinc-100">
                         {entry.name}
@@ -793,6 +801,118 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
             />
           )}
         </div>
+
+        {/* Bottom Status Bar */}
+        <footer className="flex flex-wrap items-center justify-between gap-3 border-t border-white/10 bg-white/[0.03] px-4 py-2 text-xs text-zinc-300">
+          {/* Left: Item count + Total / Used / Unused (Free) storage */}
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="font-medium text-white">
+              {sortedEntries.length} items
+              {selected.size > 0 && (
+                <span className="ml-1.5 text-orange-300">({selected.size} selected)</span>
+              )}
+            </span>
+            {disk && disk.total_bytes > 0 && (
+              <span className="flex items-center gap-1.5 border-l border-white/10 pl-3 text-zinc-400">
+                <HardDrive className="h-3.5 w-3.5 text-orange-400" />
+                <span>Total: <strong className="text-zinc-200">{formatBytes(disk.total_bytes)}</strong></span>
+                <span>·</span>
+                <span>Used: <strong className="text-zinc-200">{formatBytes(disk.used_bytes)}</strong></span>
+                <span>·</span>
+                <span>Unused: <strong className="text-emerald-300">{formatBytes(disk.free_bytes)}</strong></span>
+              </span>
+            )}
+          </div>
+
+          {/* Center/Right: Contextual Selection Actions + Settings */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {selectedEntries.length > 0 && (
+              <div className="mr-2 flex flex-wrap items-center gap-1.5 border-r border-white/10 pr-2.5">
+                <button
+                  onClick={() =>
+                    singleSelected ? handleDownload(singleSelected) : handleBatchDownloadZip()
+                  }
+                  className="flex items-center gap-1 rounded-lg border border-white/15 bg-white/[0.07] px-2.5 py-1 font-medium text-white transition hover:bg-white/15"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  {singleSelected && !singleSelected.is_dir ? "Download" : "Download (.zip)"}
+                </button>
+                <button
+                  onClick={() => handleCompress(Array.from(selected))}
+                  className="flex items-center gap-1 rounded-lg border border-white/15 bg-white/[0.07] px-2.5 py-1 font-medium text-white transition hover:bg-white/15"
+                >
+                  <Archive className="h-3.5 w-3.5" />
+                  Compress
+                </button>
+                {singleSelected &&
+                  !singleSelected.is_dir &&
+                  singleSelected.name.toLowerCase().endsWith(".zip") && (
+                    <button
+                      onClick={() => handleExtract(singleSelected)}
+                      className="flex items-center gap-1 rounded-lg border border-white/15 bg-white/[0.07] px-2.5 py-1 font-medium text-white transition hover:bg-white/15"
+                    >
+                      <FileArchive className="h-3.5 w-3.5" />
+                      Extract
+                    </button>
+                  )}
+                {singleSelected && (
+                  <>
+                    <button
+                      onClick={() => handleRename(singleSelected)}
+                      className="flex items-center gap-1 rounded-lg border border-white/15 bg-white/[0.07] px-2.5 py-1 font-medium text-white transition hover:bg-white/15"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      Rename
+                    </button>
+                    <button
+                      onClick={() => setPropsEntry(singleSelected)}
+                      className="flex items-center gap-1 rounded-lg border border-white/15 bg-white/[0.07] px-2.5 py-1 font-medium text-white transition hover:bg-white/15"
+                    >
+                      <Info className="h-3.5 w-3.5" />
+                      Properties
+                    </button>
+                  </>
+                )}
+                <button
+                  onClick={handleBatchDelete}
+                  className="flex items-center gap-1 rounded-lg border border-red-400/30 bg-red-500/15 px-2.5 py-1 font-medium text-red-200 transition hover:bg-red-500/25"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  Delete
+                </button>
+                <button
+                  onClick={() => setSelected(new Set())}
+                  title="Clear selection"
+                  className="rounded-lg p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
+
+            <button
+              onClick={() => setShowHidden((v) => !v)}
+              title="Toggle hidden files (.*)"
+              className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 transition ${
+                showHidden
+                  ? "border-orange-400/40 bg-orange-500/15 text-orange-200"
+                  : "border-white/10 bg-white/[0.04] text-zinc-400 hover:bg-white/10 hover:text-zinc-200"
+              }`}
+            >
+              {showHidden ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+              Hidden
+            </button>
+
+            <button
+              onClick={() => setShowSettings(true)}
+              title="File Manager Settings"
+              className="flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1 text-zinc-300 transition hover:bg-white/10 hover:text-white"
+            >
+              <Settings className="h-3.5 w-3.5" />
+              Settings
+            </button>
+          </div>
+        </footer>
       </div>
 
       {menuState && (
@@ -810,6 +930,76 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
           onClose={() => setPropsEntry(null)}
           onUpdated={() => loadDir(path)}
         />
+      )}
+
+      {confirmDelete && (
+        <ConfirmModal
+          title={
+            confirmDelete.length === 1
+              ? `Delete "${confirmDelete[0].split("/").pop()}"?`
+              : `Delete ${confirmDelete.length} selected items?`
+          }
+          message="This will permanently remove the selected item(s) from the filesystem and cannot be undone."
+          confirmLabel="Delete"
+          loading={deleting}
+          onConfirm={executeConfirmedDelete}
+          onClose={() => setConfirmDelete(null)}
+        />
+      )}
+
+      {showSettings && (
+        <Modal
+          title={
+            <div className="flex items-center gap-2.5">
+              <Settings className="h-5 w-5 text-orange-400" />
+              <span>File Manager Settings</span>
+            </div>
+          }
+          onClose={() => setShowSettings(false)}
+          maxWidthClass="max-w-sm"
+        >
+          <div className="space-y-4 text-sm text-zinc-300">
+            <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-3">
+              <div>
+                <div className="font-medium text-white">Show hidden files</div>
+                <div className="text-xs text-zinc-400">Display dotfiles starting with &quot;.&quot;</div>
+              </div>
+              <input
+                type="checkbox"
+                checked={showHidden}
+                onChange={(e) => setShowHidden(e.target.checked)}
+                className="h-4 w-4 accent-orange-500"
+              />
+            </label>
+
+            <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-3">
+              <div>
+                <div className="font-medium text-white">Default layout</div>
+                <div className="text-xs text-zinc-400">List table or icon grid</div>
+              </div>
+              <div className="flex overflow-hidden rounded-lg border border-white/15">
+                <button
+                  type="button"
+                  onClick={() => setViewMode("list")}
+                  className={`px-2.5 py-1 text-xs ${
+                    viewMode === "list" ? "bg-orange-500 text-white" : "bg-white/[0.04] text-zinc-300"
+                  }`}
+                >
+                  List
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode("grid")}
+                  className={`px-2.5 py-1 text-xs ${
+                    viewMode === "grid" ? "bg-orange-500 text-white" : "bg-white/[0.04] text-zinc-300"
+                  }`}
+                >
+                  Grid
+                </button>
+              </div>
+            </div>
+          </div>
+        </Modal>
       )}
     </div>
   );

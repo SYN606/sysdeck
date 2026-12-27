@@ -28,7 +28,7 @@ export default function Modal({
       onClick={onClose}
     >
       <div
-        className={`liquid-glass w-full ${maxWidthClass} rounded-2xl p-6`}
+        className={`liquid-overlay w-full ${maxWidthClass} rounded-2xl p-6`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-3">

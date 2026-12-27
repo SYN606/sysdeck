@@ -51,7 +51,7 @@ export default function ContextMenu({ x, y, items, onClose }: ContextMenuProps) 
       ref={menuRef}
       onContextMenu={(e) => e.preventDefault()}
       style={{ left: pos.left, top: pos.top }}
-      className="liquid-glass fixed z-50 min-w-48 rounded-xl p-1.5 text-sm shadow-2xl"
+      className="liquid-overlay fixed z-50 min-w-52 rounded-xl p-1.5 text-sm"
     >
       {items.map((item, idx) => {
         const Icon = item.icon;

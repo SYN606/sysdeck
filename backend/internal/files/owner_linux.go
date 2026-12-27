@@ -33,3 +33,27 @@ func resolveOwnerGroup(info os.FileInfo) (string, string) {
 func formatOctalMode(info os.FileInfo) string {
 	return fmt.Sprintf("%04o", info.Mode().Perm())
 }
+
+type DiskStats struct {
+	TotalBytes uint64 `json:"total_bytes"`
+	UsedBytes  uint64 `json:"used_bytes"`
+	FreeBytes  uint64 `json:"free_bytes"`
+}
+
+func readDiskStats(dirPath string) DiskStats {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(dirPath, &st); err != nil {
+		return DiskStats{}
+	}
+	total := st.Blocks * uint64(st.Bsize)
+	free := st.Bavail * uint64(st.Bsize)
+	used := uint64(0)
+	if total > free {
+		used = total - free
+	}
+	return DiskStats{
+		TotalBytes: total,
+		UsedBytes:  used,
+		FreeBytes:  free,
+	}
+}

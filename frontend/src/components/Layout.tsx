@@ -4,9 +4,11 @@ import {
   Activity,
   Eye,
   EyeOff,
+  Flame,
   FolderOpen,
   Lock,
   LogOut,
+  Network,
   Server,
   Shield,
   ShieldCheck,
@@ -27,6 +29,8 @@ const navItems = [
   { to: "/", label: "Overview", icon: Activity },
   { to: "/files", label: "Files", icon: FolderOpen },
   { to: "/terminal", label: "Terminal", icon: Terminal },
+  { to: "/network", label: "Networking", icon: Network },
+  { to: "/firewall", label: "Firewall", icon: Flame },
   { to: "/users", label: "Users & Groups", icon: Users },
 ];
 
@@ -78,7 +82,7 @@ export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
       <aside className="liquid-glass flex w-56 shrink-0 flex-col justify-between rounded-2xl p-4">
         <div>
           <div className="mb-6 flex items-center gap-2.5 px-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-white/10 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.25)]">
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-orange-400/35 bg-gradient-to-br from-orange-500/35 via-amber-500/15 to-white/5 text-orange-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.3),0_4px_16px_rgba(249,115,22,0.25)]">
               <Server className="h-4 w-4" />
             </div>
             <span className="text-lg font-semibold tracking-tight text-white">
@@ -131,7 +135,7 @@ export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
         {/* Top Navbar with Administrative (sudo) Elevation */}
         <header className="liquid-glass flex items-center justify-between rounded-2xl px-5 py-3">
           <div className="flex items-center gap-2.5">
-            <activeNav.icon className="h-4 w-4 text-zinc-300" />
+            <activeNav.icon className="h-4 w-4 text-orange-400" />
             <span className="text-sm font-semibold text-white">
               {activeNav.label}
             </span>

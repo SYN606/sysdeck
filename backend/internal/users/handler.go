@@ -18,13 +18,14 @@ var validNameRe = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 
 // SystemUser represents an entry from /etc/passwd.
 type SystemUser struct {
-	Username string `json:"username"`
-	UID      int    `json:"uid"`
-	GID      int    `json:"gid"`
-	Comment  string `json:"comment"`
-	HomeDir  string `json:"home_dir"`
-	Shell    string `json:"shell"`
-	IsSystem bool   `json:"is_system"`
+	Username string   `json:"username"`
+	UID      int      `json:"uid"`
+	GID      int      `json:"gid"`
+	Comment  string   `json:"comment"`
+	HomeDir  string   `json:"home_dir"`
+	Shell    string   `json:"shell"`
+	Groups   []string `json:"groups"`
+	IsSystem bool     `json:"is_system"`
 }
 
 // SystemGroup represents an entry from /etc/group.
@@ -36,8 +37,8 @@ type SystemGroup struct {
 
 // HandleList returns Linux users, groups, and installed shells.
 func HandleList(w http.ResponseWriter, r *http.Request) {
-	users := readPasswd()
 	groups := readGroups()
+	users := readPasswd(groups)
 	shells := readShells()
 
 	w.Header().Set("Content-Type", "application/json")
@@ -126,6 +127,75 @@ func HandleCreateUser(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{"status": "created", "username": username})
+}
+
+type updateUserRequest struct {
+	Username     string   `json:"username"`
+	Password     string   `json:"password"`
+	Shell        string   `json:"shell"`
+	HomeDir      string   `json:"home_dir"`
+	Comment      string   `json:"comment"`
+	PrimaryGroup string   `json:"primary_group"`
+	Groups       []string `json:"groups"`
+}
+
+// HandleUpdateUser modifies an existing Linux user via usermod/chpasswd (requires Admin/sudo).
+func HandleUpdateUser(w http.ResponseWriter, r *http.Request) {
+	caller, _ := auth.UserFromContext(r.Context())
+	if !caller.IsAdmin {
+		http.Error(w, "administrative (sudo) access required", http.StatusForbidden)
+		return
+	}
+
+	var req updateUserRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	username := strings.TrimSpace(req.Username)
+	if !validNameRe.MatchString(username) {
+		http.Error(w, "invalid username", http.StatusBadRequest)
+		return
+	}
+
+	args := make([]string, 0, 12)
+	if strings.TrimSpace(req.Shell) != "" {
+		args = append(args, "-s", strings.TrimSpace(req.Shell))
+	}
+	if strings.TrimSpace(req.HomeDir) != "" {
+		args = append(args, "-d", strings.TrimSpace(req.HomeDir))
+	}
+	args = append(args, "-c", strings.TrimSpace(req.Comment))
+	if strings.TrimSpace(req.PrimaryGroup) != "" {
+		args = append(args, "-g", strings.TrimSpace(req.PrimaryGroup))
+	}
+	if req.Groups != nil {
+		cleanGroups := make([]string, 0, len(req.Groups))
+		for _, g := range req.Groups {
+			if t := strings.TrimSpace(g); t != "" {
+				cleanGroups = append(cleanGroups, t)
+			}
+		}
+		args = append(args, "-G", strings.Join(cleanGroups, ","))
+	}
+	args = append(args, username)
+
+	if out, err := exec.Command("usermod", args...).CombinedOutput(); err != nil {
+		http.Error(w, "usermod failed: "+strings.TrimSpace(string(out)), http.StatusBadRequest)
+		return
+	}
+
+	if req.Password != "" {
+		cmd := exec.Command("chpasswd")
+		cmd.Stdin = bytes.NewBufferString(username + ":" + req.Password + "\n")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			http.Error(w, "user updated, but password change failed: "+strings.TrimSpace(string(out)), http.StatusInternalServerError)
+			return
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]any{"status": "updated", "username": username})
 }
 
 // HandleDeleteUser removes a Linux user (requires Admin/sudo session).
@@ -219,7 +289,14 @@ func HandleDeleteGroup(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"status": "deleted"})
 }
 
-func readPasswd() []SystemUser {
+func readPasswd(groups []SystemGroup) []SystemUser {
+	userGroups := make(map[string][]string)
+	for _, g := range groups {
+		for _, m := range g.Members {
+			userGroups[m] = append(userGroups[m], g.Name)
+		}
+	}
+
 	f, err := os.Open("/etc/passwd")
 	if err != nil {
 		return nil
@@ -246,6 +323,7 @@ func readPasswd() []SystemUser {
 			Comment:  fields[4],
 			HomeDir:  fields[5],
 			Shell:    fields[6],
+			Groups:   userGroups[fields[0]],
 			IsSystem: uid != 0 && uid < 1000,
 		})
 	}

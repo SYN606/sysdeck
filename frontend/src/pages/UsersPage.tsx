@@ -3,6 +3,7 @@ import {
   Eye,
   EyeOff,
   Lock,
+  Pencil,
   Plus,
   Search,
   Shield,
@@ -12,6 +13,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import ConfirmModal from "../components/ConfirmModal";
 import Modal from "../components/Modal";
 import type { SystemGroup, SystemUser, UserIdentity } from "../types";
 
@@ -31,8 +33,9 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  // Add User Modal state
+  // Add / Edit User Modal state
   const [showAddUser, setShowAddUser] = useState(false);
+  const [editingUser, setEditingUser] = useState<SystemUser | null>(null);
   const [newUsername, setNewUsername] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [showNewPassword, setShowNewPassword] = useState(false);
@@ -51,6 +54,13 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
   const [showAddGroup, setShowAddGroup] = useState(false);
   const [newGroupName, setNewGroupName] = useState("");
   const [newGroupGID, setNewGroupGID] = useState("");
+
+  // Delete confirmation state
+  const [confirmTarget, setConfirmTarget] = useState<{
+    kind: "user" | "group";
+    name: string;
+  } | null>(null);
+  const [removeHomeOnDelete, setRemoveHomeOnDelete] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -76,6 +86,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
   }, [loadData]);
 
   const resetUserForm = () => {
+    setEditingUser(null);
     setNewUsername("");
     setNewPassword("");
     setShowNewPassword(false);
@@ -89,25 +100,54 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
     setModalError("");
   };
 
-  const handleCreateUser = async (e: React.FormEvent) => {
+  const openEditUser = (u: SystemUser) => {
+    const primaryGroupObj = groups.find((g) => g.gid === u.gid);
+    setEditingUser(u);
+    setNewUsername(u.username);
+    setNewPassword("");
+    setShowNewPassword(false);
+    setNewShell(u.shell || (shells.includes("/bin/bash") ? "/bin/bash" : shells[0] ?? ""));
+    setNewHome(u.home_dir);
+    setNewComment(u.comment ?? "");
+    setNewPrimaryGroup(primaryGroupObj?.name ?? "");
+    setSelectedExtraGroups(new Set(u.groups ?? []));
+    setGroupFilter("");
+    setModalError("");
+    setShowAddUser(true);
+  };
+
+  const handleSaveUser = async (e: React.FormEvent) => {
     e.preventDefault();
     setModalError("");
     setSubmitting(true);
     try {
+      const isEdit = editingUser !== null;
       const res = await fetch("/api/system/users", {
-        method: "POST",
+        method: isEdit ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          username: newUsername,
-          password: newPassword,
-          shell: newShell,
-          home_dir: newHome || undefined,
-          comment: newComment,
-          primary_group: newPrimaryGroup,
-          groups: Array.from(selectedExtraGroups),
-          create_home: createHome,
-          no_user_group: !newPrimaryGroup && !createPersonalGroup,
-        }),
+        body: JSON.stringify(
+          isEdit
+            ? {
+                username: newUsername,
+                password: newPassword,
+                shell: newShell,
+                home_dir: newHome,
+                comment: newComment,
+                primary_group: newPrimaryGroup,
+                groups: Array.from(selectedExtraGroups),
+              }
+            : {
+                username: newUsername,
+                password: newPassword,
+                shell: newShell,
+                home_dir: newHome || undefined,
+                comment: newComment,
+                primary_group: newPrimaryGroup,
+                groups: Array.from(selectedExtraGroups),
+                create_home: createHome,
+                no_user_group: !newPrimaryGroup && !createPersonalGroup,
+              }
+        ),
       });
       if (!res.ok) {
         setModalError(await res.text());
@@ -121,21 +161,34 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
     }
   };
 
-  const handleDeleteUser = async (username: string) => {
-    if (!window.confirm(`Delete user "${username}"?`)) return;
-    const removeHome = window.confirm(
-      `Also remove home directory for "${username}"?`
-    );
+  const handleDeleteUser = (username: string) => {
+    setRemoveHomeOnDelete(false);
+    setConfirmTarget({ kind: "user", name: username });
+  };
+
+  const handleDeleteGroup = (name: string) => {
+    setConfirmTarget({ kind: "group", name });
+  };
+
+  const executeConfirmedDelete = async () => {
+    if (!confirmTarget) return;
     setError("");
-    const res = await fetch(
-      `/api/system/users?username=${encodeURIComponent(username)}&remove_home=${removeHome}`,
-      { method: "DELETE" }
-    );
-    if (!res.ok) {
-      setError(await res.text());
-      return;
+    setSubmitting(true);
+    try {
+      const url =
+        confirmTarget.kind === "user"
+          ? `/api/system/users?username=${encodeURIComponent(confirmTarget.name)}&remove_home=${removeHomeOnDelete}`
+          : `/api/system/groups?name=${encodeURIComponent(confirmTarget.name)}`;
+      const res = await fetch(url, { method: "DELETE" });
+      if (!res.ok) {
+        setError(await res.text());
+        return;
+      }
+      setConfirmTarget(null);
+      loadData();
+    } finally {
+      setSubmitting(false);
     }
-    loadData();
   };
 
   const handleCreateGroup = async (e: React.FormEvent) => {
@@ -160,20 +213,6 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
     } finally {
       setSubmitting(false);
     }
-  };
-
-  const handleDeleteGroup = async (name: string) => {
-    if (!window.confirm(`Delete group "${name}"?`)) return;
-    setError("");
-    const res = await fetch(
-      `/api/system/groups?name=${encodeURIComponent(name)}`,
-      { method: "DELETE" }
-    );
-    if (!res.ok) {
-      setError(await res.text());
-      return;
-    }
-    loadData();
   };
 
   const filteredUsers = useMemo(() => {
@@ -229,7 +268,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
             onClick={() => setTab("users")}
             className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition ${
               tab === "users"
-                ? "bg-white text-black"
+                ? "liquid-btn-primary"
                 : "border border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/10"
             }`}
           >
@@ -240,7 +279,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
             onClick={() => setTab("groups")}
             className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition ${
               tab === "groups"
-                ? "bg-white text-black"
+                ? "liquid-btn-primary"
                 : "border border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/10"
             }`}
           >
@@ -256,19 +295,30 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                 type="checkbox"
                 checked={showSystem}
                 onChange={(e) => setShowSystem(e.target.checked)}
-                className="accent-white"
+                className="accent-orange-500"
               />
               Show system accounts
             </label>
           )}
           <div className="relative">
-            <Search className="pointer-events-none absolute top-2.5 left-2.5 h-4 w-4 text-zinc-500" />
+            <Search className="pointer-events-none absolute top-2.5 left-2.5 z-10 h-4 w-4 text-zinc-500" />
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Filter..."
-              className="w-44 rounded-lg border border-white/10 bg-black/40 py-1.5 pr-3 pl-8 text-sm text-white placeholder-zinc-500 outline-none focus:border-white/35"
+              className="w-44 rounded-lg border border-white/10 bg-black/40 py-1.5 pr-8 pl-8 text-sm text-white placeholder-zinc-500 outline-none focus:border-orange-400/70"
             />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch("")}
+                title="Clear filter"
+                aria-label="Clear filter"
+                className="absolute top-2 right-2 z-10 rounded p-0.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
 
           {currentUser.is_admin &&
@@ -351,15 +401,24 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                   </td>
                   {currentUser.is_admin && (
                     <td className="px-3.5 py-2.5 text-right">
-                      {u.uid !== 0 && u.username !== currentUser.username && (
+                      <div className="inline-flex items-center gap-1">
                         <button
-                          onClick={() => handleDeleteUser(u.username)}
-                          title="Delete user"
-                          className="rounded p-1 text-zinc-400 hover:bg-red-500/20 hover:text-red-300"
+                          onClick={() => openEditUser(u)}
+                          title="Edit user"
+                          className="rounded p-1 text-zinc-300 hover:bg-white/15 hover:text-white"
                         >
-                          <Trash2 className="h-4 w-4" />
+                          <Pencil className="h-4 w-4" />
                         </button>
-                      )}
+                        {u.uid !== 0 && u.username !== currentUser.username && (
+                          <button
+                            onClick={() => handleDeleteUser(u.username)}
+                            title="Delete user"
+                            className="rounded p-1 text-zinc-400 hover:bg-red-500/20 hover:text-red-300"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
+                      </div>
                     </td>
                   )}
                 </tr>
@@ -411,17 +470,17 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
         )}
       </div>
 
-      {/* Add User Modal */}
+      {/* Add / Edit User Modal */}
       {showAddUser && (
         <Modal
           title={
             <div className="flex items-center gap-3">
               <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-orange-400/35 bg-orange-500/15 text-orange-300 shadow-[0_0_18px_rgba(249,115,22,0.25)]">
-                <UserPlus className="h-5 w-5" />
+                {editingUser ? <Pencil className="h-4 w-4" /> : <UserPlus className="h-5 w-5" />}
               </div>
               <div>
                 <div className="text-base font-semibold text-white">
-                  Create Linux User
+                  {editingUser ? `Edit User: ${editingUser.username}` : "Create Linux User"}
                 </div>
                 <div className="text-xs font-normal text-zinc-400">
                   Configure account credentials, shell, and group access
@@ -432,7 +491,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
           onClose={() => setShowAddUser(false)}
           maxWidthClass="max-w-2xl"
         >
-          <form onSubmit={handleCreateUser} className="space-y-4 text-sm">
+          <form onSubmit={handleSaveUser} className="space-y-4 text-sm">
             {modalError && (
               <div className="rounded-xl border border-red-400/30 bg-red-500/15 px-3.5 py-2.5 text-xs text-red-200">
                 {modalError}
@@ -450,9 +509,10 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                     value={newUsername}
                     onChange={(e) => setNewUsername(e.target.value)}
                     placeholder="e.g. john"
+                    disabled={editingUser !== null}
                     required
-                    autoFocus
-                    className="w-full rounded-xl border border-white/20 bg-white/[0.06] py-2.5 pr-3.5 pl-10 text-white placeholder-zinc-500 outline-none transition focus:border-orange-400/80 focus:ring-2 focus:ring-orange-400/20"
+                    autoFocus={!editingUser}
+                    className="w-full rounded-xl border border-white/20 bg-white/[0.06] py-2.5 pr-3.5 pl-10 text-white placeholder-zinc-500 outline-none transition focus:border-orange-400/80 focus:ring-2 focus:ring-orange-400/20 disabled:opacity-55"
                   />
                 </div>
               </div>
@@ -466,7 +526,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                     type={showNewPassword ? "text" : "password"}
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="Optional"
+                    placeholder={editingUser ? "Leave blank to keep current" : "Optional"}
                     className="w-full rounded-xl border border-white/20 bg-white/[0.06] py-2.5 pr-10 pl-10 text-white placeholder-zinc-500 outline-none transition focus:border-orange-400/80 focus:ring-2 focus:ring-orange-400/20"
                   />
                   <button
@@ -636,21 +696,23 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
               </div>
             </div>
 
-            {/* Clean Toggle Switches */}
-            <div className="flex flex-wrap items-center gap-6 pt-1">
-              <ToggleSwitch
-                checked={createHome}
-                onChange={setCreateHome}
-                label="Create home directory"
-              />
-              {!newPrimaryGroup && (
+            {/* Clean Toggle Switches (create mode only) */}
+            {!editingUser && (
+              <div className="flex flex-wrap items-center gap-6 pt-1">
                 <ToggleSwitch
-                  checked={createPersonalGroup}
-                  onChange={setCreatePersonalGroup}
-                  label="Create personal primary group"
+                  checked={createHome}
+                  onChange={setCreateHome}
+                  label="Create home directory"
                 />
-              )}
-            </div>
+                {!newPrimaryGroup && (
+                  <ToggleSwitch
+                    checked={createPersonalGroup}
+                    onChange={setCreatePersonalGroup}
+                    label="Create personal primary group"
+                  />
+                )}
+              </div>
+            )}
 
             <div className="flex justify-end gap-2.5 border-t border-white/10 pt-3">
               <button
@@ -665,7 +727,13 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                 disabled={submitting}
                 className="rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-5 py-2.5 text-xs font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_6px_20px_rgba(249,115,22,0.35)] transition hover:brightness-110 disabled:opacity-60"
               >
-                {submitting ? "Creating..." : "Create User"}
+                {submitting
+                  ? editingUser
+                    ? "Saving..."
+                    : "Creating..."
+                  : editingUser
+                  ? "Save Changes"
+                  : "Create User"}
               </button>
             </div>
           </form>
@@ -732,6 +800,33 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
             </div>
           </form>
         </Modal>
+      )}
+      {confirmTarget && (
+        <ConfirmModal
+          title={
+            confirmTarget.kind === "user"
+              ? `Delete user "${confirmTarget.name}"?`
+              : `Delete group "${confirmTarget.name}"?`
+          }
+          message={
+            confirmTarget.kind === "user"
+              ? "This will remove the Linux user account from the system."
+              : "This will remove the Linux group from the system."
+          }
+          confirmLabel="Delete"
+          loading={submitting}
+          extraContent={
+            confirmTarget.kind === "user" ? (
+              <ToggleSwitch
+                checked={removeHomeOnDelete}
+                onChange={setRemoveHomeOnDelete}
+                label="Also remove home directory"
+              />
+            ) : undefined
+          }
+          onConfirm={executeConfirmedDelete}
+          onClose={() => setConfirmTarget(null)}
+        />
       )}
     </div>
   );
