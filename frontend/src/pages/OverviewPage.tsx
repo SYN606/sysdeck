@@ -85,10 +85,10 @@ export default function OverviewPage() {
     <div className="flex flex-col gap-4 lg:h-[calc(100vh-6.25rem)]">
       {/* Highlighted OS Hero Banner */}
       <section className="liquid-glass relative shrink-0 overflow-hidden rounded-2xl p-6">
-        <div className="pointer-events-none absolute -top-16 -right-16 h-56 w-56 rounded-full bg-orange-500/20 blur-3xl" />
+        <div className="pointer-events-none absolute -top-16 -right-16 h-56 w-56 rounded-full bg-brand/20 blur-3xl" />
         <div className="relative flex flex-col justify-between gap-6 lg:flex-row lg:items-center">
           <div className="flex items-center gap-4">
-            <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border border-white/20 bg-white/[0.06] p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.25),0_8px_24px_rgba(233,84,32,0.2)]">
+            <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl border border-white/20 bg-white/[0.06] p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.25)]">
               <OsLogo osId={metrics.os_id} osIdLike={metrics.os_id_like} className="h-10 w-10" />
             </div>
             <div>
@@ -96,7 +96,7 @@ export default function OverviewPage() {
                 <h1 className="text-2xl font-semibold tracking-tight text-white">
                   {metrics.distribution}
                 </h1>
-                <span className="rounded-full border border-orange-400/35 bg-orange-500/15 px-2.5 py-0.5 text-xs font-medium text-orange-200">
+                <span className="rounded-full border border-brand/40 bg-brand/15 px-2.5 py-0.5 text-xs font-medium text-brand">
                   {metrics.hostname}
                 </span>
               </div>
@@ -121,7 +121,7 @@ export default function OverviewPage() {
           <div className="flex items-center justify-between">
             <div>
               <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wider text-zinc-400">
-                <Cpu className="h-4 w-4 text-orange-400" />
+                <Cpu className="h-4 w-4 text-brand" />
                 CPU Utilization
               </div>
               <div className="mt-1 text-2xl font-semibold text-white">
@@ -139,10 +139,10 @@ export default function OverviewPage() {
           <div className="mt-4">
             <AreaSparkline
               data={cpuHistory}
-              strokeColor="#f97316"
+              strokeColor="var(--brand-1)"
               fillId="cpuAreaGrad"
-              gradientFrom="#f97316"
-              gradientTo="#f97316"
+              gradientFrom="var(--brand-1)"
+              gradientTo="var(--brand-1)"
             />
           </div>
         </div>
@@ -201,7 +201,7 @@ export default function OverviewPage() {
           <div className="mt-6 space-y-2">
             <div className="h-2.5 w-full overflow-hidden rounded-full bg-white/10">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-orange-500 via-amber-400 to-emerald-400 transition-all"
+                className="h-full rounded-full bg-gradient-to-r from-brand via-brand-secondary to-emerald-400 transition-all"
                 style={{ width: `${diskPct}%` }}
               />
             </div>
@@ -219,7 +219,7 @@ export default function OverviewPage() {
       <section className="liquid-glass flex min-h-64 flex-1 flex-col overflow-hidden rounded-2xl">
         <div className="flex shrink-0 items-center justify-between border-b border-white/10 bg-white/[0.03] px-5 py-3">
           <div className="flex items-center gap-2.5">
-            <ScrollText className="h-4 w-4 text-orange-400" />
+            <ScrollText className="h-4 w-4 text-brand" />
             <h2 className="text-sm font-semibold text-white">Recent System Logs</h2>
             <span className="rounded-md border border-white/10 bg-white/[0.05] px-2 py-0.5 font-mono text-[11px] text-zinc-400">
               {logSource}
@@ -273,7 +273,7 @@ function MiniStat({
   return (
     <div className="rounded-xl border border-white/10 bg-black/35 px-3.5 py-2.5">
       <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-zinc-400">
-        <Icon className="h-3.5 w-3.5 text-orange-400" />
+        <Icon className="h-3.5 w-3.5 text-brand" />
         {label}
       </div>
       <div className="mt-1 truncate text-xs font-semibold text-zinc-100">{value}</div>

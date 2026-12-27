@@ -12,7 +12,7 @@ interface FileIconProps {
 }
 
 export default function FileIcon({ entry, className = "h-[18px] w-[18px]" }: FileIconProps) {
-  if (entry.is_dir) return <Folder className={`${className} shrink-0 text-orange-300`} />;
+  if (entry.is_dir) return <Folder className={`${className} shrink-0 text-brand`} />;
   const ext = entry.name.split(".").pop()?.toLowerCase() ?? "";
   if (CODE_EXTS.has(ext)) return <FileCode2 className={`${className} shrink-0 text-zinc-200`} />;
   if (ext === "txt" || ext === "log") return <FileText className={`${className} shrink-0 text-zinc-300`} />;

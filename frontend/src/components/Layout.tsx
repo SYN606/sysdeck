@@ -82,7 +82,7 @@ export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
       <aside className="liquid-glass flex w-56 shrink-0 flex-col justify-between rounded-2xl p-4">
         <div>
           <div className="mb-6 flex items-center gap-2.5 px-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-orange-400/35 bg-gradient-to-br from-orange-500/35 via-amber-500/15 to-white/5 text-orange-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.3),0_4px_16px_rgba(249,115,22,0.25)]">
+            <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-brand/40 bg-brand/20 text-brand shadow-[inset_0_1px_0_rgba(255,255,255,0.3)]">
               <Server className="h-4 w-4" />
             </div>
             <span className="text-lg font-semibold tracking-tight text-white">
@@ -135,7 +135,7 @@ export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
         {/* Top Navbar with Administrative (sudo) Elevation */}
         <header className="liquid-glass flex items-center justify-between rounded-2xl px-5 py-3">
           <div className="flex items-center gap-2.5">
-            <activeNav.icon className="h-4 w-4 text-orange-400" />
+            <activeNav.icon className="h-4 w-4 text-brand" />
             <span className="text-sm font-semibold text-white">
               {activeNav.label}
             </span>
@@ -180,7 +180,7 @@ export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
         <Modal
           title={
             <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-orange-400/35 bg-orange-500/15 text-orange-300 shadow-[0_0_18px_rgba(249,115,22,0.25)]">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-brand/40 bg-brand/15 text-brand">
                 <ShieldCheck className="h-5 w-5" />
               </div>
               <div>
@@ -223,7 +223,7 @@ export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
                   placeholder="Enter your password"
                   autoFocus
                   required
-                  className="w-full rounded-xl border border-white/20 bg-white/[0.06] py-3 pr-10 pl-10 text-sm text-white placeholder-zinc-500 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] outline-none transition focus:border-orange-400/80 focus:bg-white/[0.09] focus:ring-2 focus:ring-orange-400/20"
+                  className="w-full rounded-xl border border-white/20 bg-white/[0.06] py-3 pr-10 pl-10 text-sm text-white placeholder-zinc-500 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] outline-none transition focus:border-brand/80 focus:bg-white/[0.09] focus:ring-2 focus:ring-brand/20"
                 />
                 <button
                   type="button"
@@ -254,7 +254,7 @@ export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
               <button
                 type="submit"
                 disabled={elevating}
-                className="rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-5 py-2.5 text-xs font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_6px_20px_rgba(249,115,22,0.35)] transition hover:brightness-110 disabled:opacity-60"
+                className="liquid-btn-primary rounded-xl px-5 py-2.5 text-xs font-semibold transition disabled:opacity-60"
               >
                 {elevating ? "Verifying..." : "Unlock Admin"}
               </button>

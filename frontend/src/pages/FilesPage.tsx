@@ -517,7 +517,7 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
                   }}
                   autoFocus
                   placeholder="/path/to/folder"
-                  className="w-72 rounded-lg border border-orange-400/70 bg-black/60 px-3 py-1.5 font-mono text-sm text-white outline-none focus:ring-2 focus:ring-orange-400/20"
+                  className="w-72 rounded-lg border border-brand/70 bg-black/60 px-3 py-1.5 font-mono text-sm text-white outline-none focus:ring-2 focus:ring-brand/20"
                 />
               </form>
             ) : (
@@ -570,7 +570,7 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Filter..."
-                className="w-44 rounded-lg border border-white/10 bg-black/40 py-1.5 pr-8 pl-8 text-sm text-white placeholder-zinc-500 outline-none focus:border-orange-400/70"
+                className="w-44 rounded-lg border border-white/10 bg-black/40 py-1.5 pr-8 pl-8 text-sm text-white placeholder-zinc-500 outline-none focus:border-brand/70"
               />
               {search && (
                 <button
@@ -622,14 +622,14 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
             <div className="flex overflow-hidden rounded-lg border border-white/15">
               <button
                 onClick={() => setViewMode("list")}
-                className={`p-2 transition ${viewMode === "list" ? "bg-gradient-to-r from-orange-500 to-amber-500 text-white" : "bg-white/[0.04] text-zinc-300 hover:bg-white/10"}`}
+                className={`p-2 transition ${viewMode === "list" ? "liquid-btn-primary" : "bg-white/[0.04] text-zinc-300 hover:bg-white/10"}`}
                 title="List view"
               >
                 <List className="h-4 w-4" />
               </button>
               <button
                 onClick={() => setViewMode("grid")}
-                className={`p-2 transition ${viewMode === "grid" ? "bg-gradient-to-r from-orange-500 to-amber-500 text-white" : "bg-white/[0.04] text-zinc-300 hover:bg-white/10"}`}
+                className={`p-2 transition ${viewMode === "grid" ? "liquid-btn-primary" : "bg-white/[0.04] text-zinc-300 hover:bg-white/10"}`}
                 title="Grid view"
               >
                 <LayoutGrid className="h-4 w-4" />
@@ -648,7 +648,7 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
         <div className="flex min-h-0 flex-1 divide-x divide-white/10">
           <div
             className={`min-h-0 flex-1 overflow-auto p-2 transition ${
-              dragActive ? "ring-2 ring-inset ring-orange-400/60 bg-orange-500/[0.05]" : ""
+              dragActive ? "ring-2 ring-inset ring-brand/60 bg-brand/[0.05]" : ""
             }`}
             onDragOver={(e) => {
               e.preventDefault();
@@ -670,7 +670,7 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
                         type="checkbox"
                         checked={allSelected}
                         onChange={toggleSelectAll}
-                        className="accent-orange-500"
+                        className="accent-brand"
                         aria-label="Select all"
                       />
                     </th>
@@ -724,7 +724,7 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
                             type="checkbox"
                             checked={isChecked}
                             onChange={() => toggleSelect(entry.path)}
-                            className="accent-orange-500"
+                            className="accent-brand"
                           />
                         </td>
                         <td className="flex items-center gap-3 px-3.5 py-2.5 text-zinc-100">
@@ -766,7 +766,7 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
                       }}
                       className={`relative flex cursor-pointer flex-col items-center gap-2 rounded-xl border p-3.5 text-center transition hover:bg-white/[0.08] ${
                         isChecked || editorPath === entry.path
-                          ? "border-orange-400/50 bg-white/[0.12]"
+                          ? "border-brand/50 bg-white/[0.12]"
                           : "border-white/10 bg-white/[0.02]"
                       }`}
                     >
@@ -775,7 +775,7 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
                         checked={isChecked}
                         onChange={() => toggleSelect(entry.path)}
                         onClick={(e) => e.stopPropagation()}
-                        className="absolute top-2 left-2 accent-orange-500"
+                        className="absolute top-2 left-2 accent-brand"
                       />
                       <FileIcon entry={entry} className="h-6 w-6" />
                       <span className="w-full truncate text-sm text-zinc-100">
@@ -809,12 +809,12 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
             <span className="font-medium text-white">
               {sortedEntries.length} items
               {selected.size > 0 && (
-                <span className="ml-1.5 text-orange-300">({selected.size} selected)</span>
+                <span className="ml-1.5 text-brand">({selected.size} selected)</span>
               )}
             </span>
             {disk && disk.total_bytes > 0 && (
               <span className="flex items-center gap-1.5 border-l border-white/10 pl-3 text-zinc-400">
-                <HardDrive className="h-3.5 w-3.5 text-orange-400" />
+                <HardDrive className="h-3.5 w-3.5 text-brand" />
                 <span>Total: <strong className="text-zinc-200">{formatBytes(disk.total_bytes)}</strong></span>
                 <span>·</span>
                 <span>Used: <strong className="text-zinc-200">{formatBytes(disk.used_bytes)}</strong></span>
@@ -895,7 +895,7 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
               title="Toggle hidden files (.*)"
               className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 transition ${
                 showHidden
-                  ? "border-orange-400/40 bg-orange-500/15 text-orange-200"
+                  ? "border-brand/45 bg-brand/15 text-brand"
                   : "border-white/10 bg-white/[0.04] text-zinc-400 hover:bg-white/10 hover:text-zinc-200"
               }`}
             >
@@ -951,7 +951,7 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
         <Modal
           title={
             <div className="flex items-center gap-2.5">
-              <Settings className="h-5 w-5 text-orange-400" />
+              <Settings className="h-5 w-5 text-brand" />
               <span>File Manager Settings</span>
             </div>
           }
@@ -968,7 +968,7 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
                 type="checkbox"
                 checked={showHidden}
                 onChange={(e) => setShowHidden(e.target.checked)}
-                className="h-4 w-4 accent-orange-500"
+                className="h-4 w-4 accent-brand"
               />
             </label>
 
@@ -982,7 +982,7 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
                   type="button"
                   onClick={() => setViewMode("list")}
                   className={`px-2.5 py-1 text-xs ${
-                    viewMode === "list" ? "bg-orange-500 text-white" : "bg-white/[0.04] text-zinc-300"
+                    viewMode === "list" ? "bg-brand text-white" : "bg-white/[0.04] text-zinc-300"
                   }`}
                 >
                   List
@@ -991,7 +991,7 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
                   type="button"
                   onClick={() => setViewMode("grid")}
                   className={`px-2.5 py-1 text-xs ${
-                    viewMode === "grid" ? "bg-orange-500 text-white" : "bg-white/[0.04] text-zinc-300"
+                    viewMode === "grid" ? "bg-brand text-white" : "bg-white/[0.04] text-zinc-300"
                   }`}
                 >
                   Grid

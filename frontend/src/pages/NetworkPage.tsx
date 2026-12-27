@@ -186,7 +186,7 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
       <div className="grid min-h-[calc(100vh-8rem)] place-items-center p-4">
         <div className="liquid-glass max-w-xl rounded-3xl p-8">
           <div className="flex items-start gap-4">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-orange-400/35 bg-orange-500/15 text-orange-300 shadow-[0_0_24px_rgba(249,115,22,0.25)]">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-brand/40 bg-brand/15 text-brand">
               <AlertCircle className="h-6 w-6" />
             </div>
             <div>
@@ -254,7 +254,7 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2 text-xs text-zinc-400">
-          <Network className="h-4 w-4 text-orange-400" />
+          <Network className="h-4 w-4 text-brand" />
           <span>Interfaces &amp; Connections</span>
         </div>
         <button
@@ -273,11 +273,11 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
       )}
 
       {status?.is_ubuntu && status?.netplan_needs_nm && (
-        <div className="liquid-card flex flex-wrap items-center justify-between gap-3 rounded-2xl border-orange-400/30 bg-orange-500/10 px-5 py-3.5 text-xs">
-          <div className="flex items-center gap-2.5 text-orange-100">
-            <AlertCircle className="h-4 w-4 shrink-0 text-orange-300" />
+        <div className="liquid-card flex flex-wrap items-center justify-between gap-3 rounded-2xl border-brand/30 bg-brand/10 px-5 py-3.5 text-xs">
+          <div className="flex items-center gap-2.5 text-zinc-100">
+            <AlertCircle className="h-4 w-4 shrink-0 text-brand" />
             <span>
-              Ubuntu Netplan is not configured with <code className="font-mono text-orange-200">renderer: NetworkManager</code>.
+              Ubuntu Netplan is not configured with <code className="font-mono text-brand">renderer: NetworkManager</code>.
             </span>
           </div>
           {currentUser.is_admin ? (
@@ -289,7 +289,7 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
               {applyingNetplan ? "Applying Netplan..." : "Fix Netplan (Use NetworkManager)"}
             </button>
           ) : (
-            <span className="text-orange-200/80">
+            <span className="text-zinc-300">
               Upgrade to sudo in the top bar to fix automatically.
             </span>
           )}
@@ -304,7 +304,7 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
             <div key={d.device} className="liquid-card rounded-2xl p-5">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2.5">
-                  <Globe className="h-4 w-4 text-orange-400" />
+                  <Globe className="h-4 w-4 text-brand" />
                   <span className="font-semibold text-white">{d.device}</span>
                   <span className="rounded border border-white/15 bg-white/[0.06] px-1.5 py-0.5 text-[11px] text-zinc-300">
                     {d.type}
@@ -433,7 +433,7 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
       {wifi.length > 0 && (
         <section className="liquid-glass overflow-hidden rounded-2xl">
           <div className="flex items-center gap-2 border-b border-white/10 bg-white/[0.03] px-5 py-3 text-sm font-semibold text-white">
-            <Wifi className="h-4 w-4 text-orange-400" />
+            <Wifi className="h-4 w-4 text-brand" />
             Wi-Fi Networks ({wifi.length})
           </div>
           <div className="overflow-auto p-2">
@@ -474,7 +474,7 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
         <Modal
           title={
             <div className="flex items-center gap-2.5">
-              <Pencil className="h-4 w-4 text-orange-400" />
+              <Pencil className="h-4 w-4 text-brand" />
               <span>Edit Connection: {editingConn}</span>
             </div>
           }
@@ -562,7 +562,7 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
                   type="checkbox"
                   checked={connAutoconnect}
                   onChange={(e) => setConnAutoconnect(e.target.checked)}
-                  className="accent-orange-500"
+                  className="accent-brand"
                 />
                 Connect automatically
               </label>
@@ -571,7 +571,7 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
                   type="checkbox"
                   checked={connApplyNow}
                   onChange={(e) => setConnApplyNow(e.target.checked)}
-                  className="accent-orange-500"
+                  className="accent-brand"
                 />
                 Apply immediately
               </label>
@@ -614,7 +614,7 @@ function CommandBox({
   return (
     <div className="rounded-xl border border-white/10 bg-black/45 p-3">
       <div className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-zinc-400">
-        <Terminal className="h-3.5 w-3.5 text-orange-400" />
+        <Terminal className="h-3.5 w-3.5 text-brand" />
         {label}
       </div>
       <div className="flex items-center justify-between gap-2">

@@ -17,6 +17,8 @@ interface FirewallStatus {
   available: boolean;
   ufw_installed: boolean;
   firewalld_installed: boolean;
+  needs_root?: boolean;
+  can_start?: boolean;
   reason?: string;
   default_zone?: string;
   zones?: string[];
@@ -92,7 +94,7 @@ export default function FirewallPage({ currentUser }: FirewallPageProps) {
       <div className="grid min-h-[calc(100vh-8rem)] place-items-center p-4">
         <div className="liquid-glass max-w-xl rounded-3xl p-8">
           <div className="flex items-start gap-4">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-orange-400/35 bg-orange-500/15 text-orange-300 shadow-[0_0_24px_rgba(249,115,22,0.25)]">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-brand/40 bg-brand/15 text-brand">
               <AlertTriangle className="h-6 w-6" />
             </div>
             <div>
@@ -109,6 +111,14 @@ export default function FirewallPage({ currentUser }: FirewallPageProps) {
           </div>
 
           <div className="mt-6 space-y-3">
+            {status.needs_root && (
+              <CommandBox
+                label="Run SysDeck with sudo for firewalld access"
+                cmd="sudo ./bin/sysdeck --listen :9090 --pam-service login"
+                copied={copiedCmd === "sudo ./bin/sysdeck --listen :9090 --pam-service login"}
+                onCopy={() => copyCommand("sudo ./bin/sysdeck --listen :9090 --pam-service login")}
+              />
+            )}
             {status.ufw_installed && (
               <CommandBox
                 label="1. Disable & Uninstall UFW"
@@ -125,31 +135,45 @@ export default function FirewallPage({ currentUser }: FirewallPageProps) {
                 onCopy={() => copyCommand(installFwCmd)}
               />
             )}
-            <CommandBox
-              label={
-                status.firewalld_installed
-                  ? "Start & Enable firewalld"
-                  : status.ufw_installed
-                  ? "3. Enable & Start firewalld"
-                  : "2. Enable & Start firewalld"
-              }
-              cmd={startFwCmd}
-              copied={copiedCmd === startFwCmd}
-              onCopy={() => copyCommand(startFwCmd)}
-            />
+            {!status.needs_root && (
+              <CommandBox
+                label={
+                  status.firewalld_installed
+                    ? "Start & Enable firewalld"
+                    : status.ufw_installed
+                    ? "3. Enable & Start firewalld"
+                    : "2. Enable & Start firewalld"
+                }
+                cmd={startFwCmd}
+                copied={copiedCmd === startFwCmd}
+                onCopy={() => copyCommand(startFwCmd)}
+              />
+            )}
           </div>
 
-          <div className="mt-6 flex items-center justify-between border-t border-white/10 pt-4">
+          <div className="mt-6 flex items-center justify-between gap-3 border-t border-white/10 pt-4">
             <span className="text-xs text-zinc-400">
-              Run these commands in the Terminal tab or SSH, then click Re-check.
+              {status.needs_root
+                ? "Restart SysDeck with sudo, then click Re-check."
+                : "Run these commands in the Terminal tab or SSH, then click Re-check."}
             </span>
-            <button
-              onClick={loadStatus}
-              className="liquid-btn-primary flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-              Re-check
-            </button>
+            <div className="flex items-center gap-2">
+              {status.can_start && currentUser.is_admin && (
+                <button
+                  onClick={() => runAction("/api/firewall/start", {})}
+                  className="liquid-btn-primary rounded-xl px-4 py-2 text-xs font-semibold"
+                >
+                  Start firewalld
+                </button>
+              )}
+              <button
+                onClick={loadStatus}
+                className="liquid-btn-primary flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+                Re-check
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -165,7 +189,7 @@ export default function FirewallPage({ currentUser }: FirewallPageProps) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-xs text-zinc-400">
-          <Flame className="h-4 w-4 text-orange-400" />
+          <Flame className="h-4 w-4 text-brand" />
           <span>Zones, Services &amp; Open Ports</span>
         </div>
         <button
@@ -190,14 +214,14 @@ export default function FirewallPage({ currentUser }: FirewallPageProps) {
             <span className="text-xs font-medium uppercase tracking-wider text-zinc-400">
               Default Zone
             </span>
-            <Shield className="h-4 w-4 text-orange-400" />
+            <Shield className="h-4 w-4 text-brand" />
           </div>
           <div className="mt-2.5 flex items-center gap-3">
             {currentUser.is_admin && zones.length > 0 ? (
               <select
                 value={status?.default_zone ?? ""}
                 onChange={(e) => runAction("/api/firewall/zone", { zone: e.target.value })}
-                className="rounded-xl border border-white/20 bg-[#0d0d11] px-3 py-2 text-sm font-semibold text-white outline-none focus:border-orange-400/80"
+                className="rounded-xl border border-white/20 bg-[#0d0d11] px-3 py-2 text-sm font-semibold text-white outline-none focus:border-brand/80"
               >
                 {zones.map((z) => (
                   <option key={z} value={z}>
@@ -254,7 +278,7 @@ export default function FirewallPage({ currentUser }: FirewallPageProps) {
                 value={newService}
                 onChange={(e) => setNewService(e.target.value)}
                 placeholder="e.g. http, https, ssh"
-                className="w-44 rounded-lg border border-white/15 bg-black/45 px-3 py-1.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-orange-400/80"
+                className="w-44 rounded-lg border border-white/15 bg-black/45 px-3 py-1.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-brand/80"
               />
               <button
                 type="submit"
@@ -314,7 +338,7 @@ export default function FirewallPage({ currentUser }: FirewallPageProps) {
                 value={newPort}
                 onChange={(e) => setNewPort(e.target.value)}
                 placeholder="e.g. 9090 or 8000-8010"
-                className="w-40 rounded-lg border border-white/15 bg-black/45 px-3 py-1.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-orange-400/80"
+                className="w-40 rounded-lg border border-white/15 bg-black/45 px-3 py-1.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-brand/80"
               />
               <select
                 value={newProto}
@@ -388,7 +412,7 @@ function CommandBox({
   return (
     <div className="rounded-xl border border-white/10 bg-black/45 p-3">
       <div className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-zinc-400">
-        <Terminal className="h-3.5 w-3.5 text-orange-400" />
+        <Terminal className="h-3.5 w-3.5 text-brand" />
         {label}
       </div>
       <div className="flex items-center justify-between gap-2">

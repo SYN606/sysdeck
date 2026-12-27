@@ -157,6 +157,7 @@ func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 	mux.Handle("POST /api/network/device/connect", requireAuth(network.HandleDeviceAction("connect")))
 	mux.Handle("POST /api/network/device/disconnect", requireAuth(network.HandleDeviceAction("disconnect")))
 	mux.Handle("GET /api/firewall/status", requireAuth(http.HandlerFunc(firewall.HandleStatus)))
+	mux.Handle("POST /api/firewall/start", requireAuth(http.HandlerFunc(firewall.HandleStartService)))
 	mux.Handle("POST /api/firewall/port/add", requireAuth(firewall.HandlePortAction(true)))
 	mux.Handle("POST /api/firewall/port/remove", requireAuth(firewall.HandlePortAction(false)))
 	mux.Handle("POST /api/firewall/service/add", requireAuth(firewall.HandleServiceAction(true)))

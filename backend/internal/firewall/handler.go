@@ -3,6 +3,7 @@ package firewall
 import (
 	"encoding/json"
 	"net/http"
+	"os"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -45,12 +46,28 @@ func HandleStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if out, err := exec.Command("firewall-cmd", "--state").Output(); err != nil ||
-		strings.TrimSpace(string(out)) != "running" {
+	activeOut, activeErr := exec.Command("systemctl", "is-active", "firewalld").Output()
+	svcActive := activeErr == nil && strings.TrimSpace(string(activeOut)) == "active"
+
+	stateOut, stateErr := exec.Command("firewall-cmd", "--state").CombinedOutput()
+	fwRunning := stateErr == nil && strings.TrimSpace(string(stateOut)) == "running"
+
+	if !fwRunning {
+		if svcActive && os.Geteuid() != 0 {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"available":           false,
+				"ufw_installed":       ufwInstalled,
+				"firewalld_installed": true,
+				"needs_root":          true,
+				"reason":              "firewalld is active, but SysDeck needs root privileges (sudo ./bin/sysdeck) to read and manage firewalld rules.",
+			})
+			return
+		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"available":           false,
 			"ufw_installed":       ufwInstalled,
 			"firewalld_installed": true,
+			"can_start":           os.Geteuid() == 0,
 			"reason":              "firewalld is installed, but the firewalld service is not running.",
 		})
 		return
@@ -196,4 +213,19 @@ func HandleSetZone(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+}
+
+// HandleStartService enables and starts firewalld (requires root + Admin).
+func HandleStartService(w http.ResponseWriter, r *http.Request) {
+	caller, _ := auth.UserFromContext(r.Context())
+	if !caller.IsAdmin || os.Geteuid() != 0 {
+		http.Error(w, "root privileges (sudo ./bin/sysdeck) and Admin access required", http.StatusForbidden)
+		return
+	}
+	if out, err := exec.Command("systemctl", "enable", "--now", "firewalld").CombinedOutput(); err != nil {
+		http.Error(w, strings.TrimSpace(string(out)), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string]string{"status": "started"})
 }

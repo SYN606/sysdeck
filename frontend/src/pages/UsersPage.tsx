@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ChevronDown,
   Eye,
   EyeOff,
   Lock,
-  Pencil,
   Plus,
   Search,
   Shield,
@@ -33,17 +33,8 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  // Add User Modal state (create) vs Bottom Edit Bar state (edit)
+  // Add User Modal state
   const [showAddUser, setShowAddUser] = useState(false);
-  const [editingUser, setEditingUser] = useState<SystemUser | null>(null);
-  const [editPassword, setEditPassword] = useState("");
-  const [showEditPassword, setShowEditPassword] = useState(false);
-  const [editShell, setEditShell] = useState("");
-  const [editHome, setEditHome] = useState("");
-  const [editComment, setEditComment] = useState("");
-  const [editPrimaryGroup, setEditPrimaryGroup] = useState("");
-  const [editExtraGroups, setEditExtraGroups] = useState<Set<string>>(new Set());
-  const [editError, setEditError] = useState("");
   const [newUsername, setNewUsername] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [showNewPassword, setShowNewPassword] = useState(false);
@@ -58,6 +49,23 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
   const [modalError, setModalError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
+  // Bottom Edit User Bar state (resizable in Y-axis)
+  const [editingUser, setEditingUser] = useState<SystemUser | null>(null);
+  const [editBarHeight, setEditBarHeight] = useState(250);
+  const draggingRef = useRef(false);
+  const [editPassword, setEditPassword] = useState("");
+  const [showEditPassword, setShowEditPassword] = useState(false);
+  const [editShell, setEditShell] = useState("");
+  const [editHome, setEditHome] = useState("");
+  const [editComment, setEditComment] = useState("");
+  const [editPrimaryGroup, setEditPrimaryGroup] = useState("");
+  const [editExtraGroups, setEditExtraGroups] = useState<Set<string>>(new Set());
+  const [editError, setEditError] = useState("");
+
+  // Searchable Primary Group Picker Modal ("create" | "edit" | null)
+  const [primaryPickerTarget, setPrimaryPickerTarget] = useState<"create" | "edit" | null>(null);
+  const [primaryPickerSearch, setPrimaryPickerSearch] = useState("");
+
   // Add Group Modal state
   const [showAddGroup, setShowAddGroup] = useState(false);
   const [newGroupName, setNewGroupName] = useState("");
@@ -69,6 +77,23 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
     name: string;
   } | null>(null);
   const [removeHomeOnDelete, setRemoveHomeOnDelete] = useState(false);
+
+  useEffect(() => {
+    const onMouseMove = (e: MouseEvent) => {
+      if (!draggingRef.current) return;
+      const newHeight = window.innerHeight - e.clientY - 28;
+      setEditBarHeight(Math.max(180, Math.min(560, newHeight)));
+    };
+    const onMouseUp = () => {
+      draggingRef.current = false;
+    };
+    window.addEventListener("mousemove", onMouseMove);
+    window.addEventListener("mouseup", onMouseUp);
+    return () => {
+      window.removeEventListener("mousemove", onMouseMove);
+      window.removeEventListener("mouseup", onMouseUp);
+    };
+  }, []);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -94,7 +119,6 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
   }, [loadData]);
 
   const resetUserForm = () => {
-    setEditingUser(null);
     setNewUsername("");
     setNewPassword("");
     setShowNewPassword(false);
@@ -206,6 +230,9 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
         setError(await res.text());
         return;
       }
+      if (confirmTarget.kind === "user" && editingUser?.username === confirmTarget.name) {
+        setEditingUser(null);
+      }
       setConfirmTarget(null);
       loadData();
     } finally {
@@ -245,7 +272,8 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
       return (
         (u.username ?? "").toLowerCase().includes(q) ||
         (u.home_dir ?? "").toLowerCase().includes(q) ||
-        (u.shell ?? "").toLowerCase().includes(q)
+        (u.shell ?? "").toLowerCase().includes(q) ||
+        (u.groups ?? []).some((g) => g.toLowerCase().includes(q))
       );
     });
   }, [users, search, showSystem]);
@@ -282,6 +310,13 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
     return sorted.filter((g) => g.name.toLowerCase().includes(q));
   }, [groups, groupFilter]);
 
+  const pickerGroups = useMemo(() => {
+    const q = primaryPickerSearch.trim().toLowerCase();
+    const sorted = [...groups].sort((a, b) => a.name.localeCompare(b.name));
+    if (!q) return sorted;
+    return sorted.filter((g) => g.name.toLowerCase().includes(q));
+  }, [groups, primaryPickerSearch]);
+
   return (
     <div className="liquid-glass flex h-[calc(100vh-6.25rem)] flex-col overflow-hidden rounded-2xl">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-white/[0.03] px-4 py-2.5">
@@ -317,7 +352,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                 type="checkbox"
                 checked={showSystem}
                 onChange={(e) => setShowSystem(e.target.checked)}
-                className="accent-orange-500"
+                className="accent-brand"
               />
               Show system accounts
             </label>
@@ -328,7 +363,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Filter..."
-              className="w-44 rounded-lg border border-white/10 bg-black/40 py-1.5 pr-8 pl-8 text-sm text-white placeholder-zinc-500 outline-none focus:border-orange-400/70"
+              className="w-44 rounded-lg border border-white/10 bg-black/40 py-1.5 pr-8 pl-8 text-sm text-white placeholder-zinc-500 outline-none focus:border-brand/70"
             />
             {search && (
               <button
@@ -372,7 +407,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
 
       {!currentUser.is_admin && (
         <div className="border-b border-white/10 bg-white/[0.02] px-4 py-2 text-xs text-zinc-400">
-          Read-only view. Click <strong className="text-zinc-200">Limited Access · Upgrade to sudo</strong> in the top bar to add or delete users and groups.
+          Read-only view. Click <strong className="text-zinc-200">Limited Access · Upgrade to sudo</strong> in the top bar to add, edit, or delete users and groups.
         </div>
       )}
 
@@ -393,6 +428,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                 <th className="px-3.5 py-2.5 font-medium">UID / GID</th>
                 <th className="px-3.5 py-2.5 font-medium">Home Directory</th>
                 <th className="px-3.5 py-2.5 font-medium">Shell</th>
+                <th className="px-3.5 py-2.5 font-medium">Groups</th>
                 {currentUser.is_admin && (
                   <th className="px-3.5 py-2.5 text-right font-medium">Actions</th>
                 )}
@@ -401,43 +437,58 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
             <tbody>
               {filteredUsers.map((u) => {
                 const isSelected = editingUser?.username === u.username;
+                const userGroups = u.groups ?? [];
                 return (
-                <tr
-                  key={`${u.username}-${u.uid}`}
-                  onClick={() => {
-                    if (currentUser.is_admin) openEditUser(u);
-                  }}
-                  className={`border-b border-white/[0.05] transition ${
-                    currentUser.is_admin ? "cursor-pointer hover:bg-white/[0.07]" : "hover:bg-white/[0.04]"
-                  } ${isSelected ? "bg-white/[0.11]" : ""}`}
-                >
-                  <td className="px-3.5 py-2.5 font-medium text-white">
-                    {u.username}
-                    {u.uid === 0 && (
-                      <span className="ml-2 rounded border border-white/20 bg-white/10 px-1.5 py-0.5 text-[11px] text-zinc-200">
-                        root
-                      </span>
-                    )}
-                  </td>
-                  <td className="px-3.5 py-2.5 font-mono text-[13px] text-zinc-400">
-                    {u.uid} : {u.gid}
-                  </td>
-                  <td className="px-3.5 py-2.5 font-mono text-[13px] text-zinc-300">
-                    {u.home_dir}
-                  </td>
-                  <td className="px-3.5 py-2.5 font-mono text-[13px] text-zinc-400">
-                    {u.shell}
-                  </td>
-                  {currentUser.is_admin && (
-                    <td className="px-3.5 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
-                      <div className="inline-flex items-center gap-1">
-                        <button
-                          onClick={() => openEditUser(u)}
-                          title="Edit user"
-                          className="rounded p-1 text-zinc-300 hover:bg-white/15 hover:text-white"
-                        >
-                          <Pencil className="h-4 w-4" />
-                        </button>
+                  <tr
+                    key={`${u.username}-${u.uid}`}
+                    onClick={() => {
+                      if (currentUser.is_admin) openEditUser(u);
+                    }}
+                    className={`border-b border-white/[0.05] transition ${
+                      currentUser.is_admin
+                        ? "cursor-pointer hover:bg-white/[0.07]"
+                        : "hover:bg-white/[0.04]"
+                    } ${isSelected ? "bg-white/[0.11]" : ""}`}
+                  >
+                    <td className="px-3.5 py-2.5 font-medium text-white">
+                      {u.username}
+                      {u.uid === 0 && (
+                        <span className="ml-2 rounded border border-white/20 bg-white/10 px-1.5 py-0.5 text-[11px] text-zinc-200">
+                          root
+                        </span>
+                      )}
+                    </td>
+                    <td className="px-3.5 py-2.5 font-mono text-[13px] text-zinc-400">
+                      {u.uid} : {u.gid}
+                    </td>
+                    <td className="px-3.5 py-2.5 font-mono text-[13px] text-zinc-300">
+                      {u.home_dir}
+                    </td>
+                    <td className="px-3.5 py-2.5 font-mono text-[13px] text-zinc-400">
+                      {u.shell}
+                    </td>
+                    <td className="px-3.5 py-2.5">
+                      {userGroups.length > 0 ? (
+                        <div className="flex flex-wrap gap-1">
+                          {userGroups.map((g) => (
+                            <span
+                              key={g}
+                              className={`rounded-md border px-1.5 py-0.5 text-[11px] ${
+                                g === "sudo" || g === "wheel"
+                                  ? "border-brand/45 bg-brand/15 text-brand"
+                                  : "border-white/15 bg-white/[0.06] text-zinc-300"
+                              }`}
+                            >
+                              {g}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-zinc-500">—</span>
+                      )}
+                    </td>
+                    {currentUser.is_admin && (
+                      <td className="px-3.5 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
                         {u.uid !== 0 && u.username !== currentUser.username && (
                           <button
                             onClick={() => handleDeleteUser(u.username)}
@@ -447,10 +498,9 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                             <Trash2 className="h-4 w-4" />
                           </button>
                         )}
-                      </div>
-                    </td>
-                  )}
-                </tr>
+                      </td>
+                    )}
+                  </tr>
                 );
               })}
             </tbody>
@@ -500,164 +550,177 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
         )}
       </div>
 
-      {/* Bottom Edit User Bar (opens when clicking a user row in Admin mode) */}
+      {/* Y-Axis Resizable Bottom Edit User Bar */}
       {tab === "users" && editingUser && currentUser.is_admin && (
-        <form
-          onSubmit={handleUpdateUser}
-          className="border-t border-white/15 bg-black/55 px-5 py-4 backdrop-blur-xl"
+        <div
+          style={{ height: editBarHeight }}
+          className="flex shrink-0 flex-col border-t border-white/15 bg-black/60 backdrop-blur-xl"
         >
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-white/20 bg-white/10 text-white">
-                <User className="h-4 w-4" />
-              </div>
-              <div>
-                <div className="text-sm font-semibold text-white">
-                  Edit User: {editingUser.username}
-                </div>
-                <div className="text-[11px] text-zinc-400">
-                  UID {editingUser.uid} · GID {editingUser.gid}
-                </div>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2">
-              {editingUser.uid !== 0 && editingUser.username !== currentUser.username && (
-                <button
-                  type="button"
-                  onClick={() => handleDeleteUser(editingUser.username)}
-                  className="flex items-center gap-1 rounded-lg border border-red-400/30 bg-red-500/15 px-3 py-1.5 text-xs font-medium text-red-200 hover:bg-red-500/25"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  Delete
-                </button>
-              )}
-              <button
-                type="submit"
-                disabled={submitting}
-                className="liquid-btn-primary rounded-lg px-4 py-1.5 text-xs font-semibold disabled:opacity-60"
-              >
-                {submitting ? "Saving..." : "Save Changes"}
-              </button>
-              <button
-                type="button"
-                onClick={() => setEditingUser(null)}
-                className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
-                title="Close edit bar"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+          {/* Drag Resize Handle */}
+          <div
+            onMouseDown={() => {
+              draggingRef.current = true;
+            }}
+            title="Drag vertically to resize"
+            className="flex h-2.5 w-full cursor-row-resize items-center justify-center border-b border-white/[0.06] bg-white/[0.02] hover:bg-brand/20"
+          >
+            <div className="h-1 w-10 rounded-full bg-white/25" />
           </div>
 
-          {editError && (
-            <div className="mb-3 rounded-lg border border-red-400/30 bg-red-500/15 px-3 py-2 text-xs text-red-200">
-              {editError}
-            </div>
-          )}
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-            <div>
-              <label className="mb-1 block text-[11px] text-zinc-400">New Password</label>
-              <div className="relative">
-                <input
-                  type={showEditPassword ? "text" : "password"}
-                  value={editPassword}
-                  onChange={(e) => setEditPassword(e.target.value)}
-                  placeholder="Keep current"
-                  className="w-full rounded-lg border border-white/15 bg-white/[0.06] py-1.5 pr-8 pl-3 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/40"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowEditPassword((v) => !v)}
-                  className="absolute top-1.5 right-2 text-zinc-400 hover:text-white"
-                >
-                  {showEditPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                </button>
+          <form onSubmit={handleUpdateUser} className="min-h-0 flex-1 overflow-y-auto px-5 py-3.5">
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-brand/35 bg-brand/15 text-brand">
+                  <User className="h-4 w-4" />
+                </div>
+                <div>
+                  <div className="text-sm font-semibold text-white">
+                    Edit User: {editingUser.username}
+                  </div>
+                  <div className="text-[11px] text-zinc-400">
+                    UID {editingUser.uid} · GID {editingUser.gid}
+                  </div>
+                </div>
               </div>
-            </div>
 
-            <div>
-              <label className="mb-1 block text-[11px] text-zinc-400">Login Shell</label>
-              <select
-                value={editShell}
-                onChange={(e) => setEditShell(e.target.value)}
-                className="w-full rounded-lg border border-white/15 bg-[#0d0d11] px-2.5 py-1.5 text-xs text-white outline-none focus:border-white/40"
-              >
-                {shells.map((sh) => (
-                  <option key={sh} value={sh}>
-                    {sh}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11px] text-zinc-400">Home Directory</label>
-              <input
-                value={editHome}
-                onChange={(e) => setEditHome(e.target.value)}
-                className="w-full rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1.5 font-mono text-xs text-white outline-none focus:border-white/40"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11px] text-zinc-400">Primary Group</label>
-              <select
-                value={editPrimaryGroup}
-                onChange={(e) => setEditPrimaryGroup(e.target.value)}
-                className="w-full rounded-lg border border-white/15 bg-[#0d0d11] px-2.5 py-1.5 text-xs text-white outline-none focus:border-white/40"
-              >
-                {groups.map((g) => (
-                  <option key={g.name} value={g.name}>
-                    {g.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11px] text-zinc-400">Comment</label>
-              <input
-                value={editComment}
-                onChange={(e) => setEditComment(e.target.value)}
-                placeholder="Optional"
-                className="w-full rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-white/40"
-              />
-            </div>
-          </div>
-
-          {pinnedGroups.length > 0 && (
-            <div className="mt-3 flex flex-wrap items-center gap-1.5">
-              <span className="mr-1 text-[11px] text-zinc-400">Groups:</span>
-              {pinnedGroups.map((gName) => {
-                const active = editExtraGroups.has(gName);
-                return (
+              <div className="flex items-center gap-2">
+                {editingUser.uid !== 0 && editingUser.username !== currentUser.username && (
                   <button
-                    key={gName}
                     type="button"
-                    onClick={() =>
-                      setEditExtraGroups((prev) => {
-                        const next = new Set(prev);
-                        if (next.has(gName)) next.delete(gName);
-                        else next.add(gName);
-                        return next;
-                      })
-                    }
-                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
-                      active
-                        ? "liquid-btn-primary"
-                        : "border-white/15 bg-white/[0.04] text-zinc-300 hover:bg-white/10"
-                    }`}
+                    onClick={() => handleDeleteUser(editingUser.username)}
+                    className="flex items-center gap-1 rounded-lg border border-red-400/30 bg-red-500/15 px-3 py-1.5 text-xs font-medium text-red-200 hover:bg-red-500/25"
                   >
-                    {active ? "✓ " : "+ "}
-                    {gName}
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Delete
                   </button>
-                );
-              })}
+                )}
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="liquid-btn-primary rounded-lg px-4 py-1.5 text-xs font-semibold disabled:opacity-60"
+                >
+                  {submitting ? "Saving..." : "Save Changes"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingUser(null)}
+                  className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+                  title="Close edit bar"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
-          )}
-        </form>
+
+            {editError && (
+              <div className="mb-3 rounded-lg border border-red-400/30 bg-red-500/15 px-3 py-2 text-xs text-red-200">
+                {editError}
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+              <div>
+                <label className="mb-1 block text-[11px] text-zinc-400">New Password</label>
+                <div className="relative">
+                  <input
+                    type={showEditPassword ? "text" : "password"}
+                    value={editPassword}
+                    onChange={(e) => setEditPassword(e.target.value)}
+                    placeholder="Keep current"
+                    className="w-full rounded-lg border border-white/15 bg-white/[0.06] py-1.5 pr-8 pl-3 text-xs text-white placeholder-zinc-500 outline-none focus:border-brand/70"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowEditPassword((v) => !v)}
+                    className="absolute top-1.5 right-2 text-zinc-400 hover:text-white"
+                  >
+                    {showEditPassword ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] text-zinc-400">Login Shell</label>
+                <select
+                  value={editShell}
+                  onChange={(e) => setEditShell(e.target.value)}
+                  className="w-full rounded-lg border border-white/15 bg-[#0d0d11] px-2.5 py-1.5 text-xs text-white outline-none focus:border-brand/70"
+                >
+                  {shells.map((sh) => (
+                    <option key={sh} value={sh}>
+                      {sh}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] text-zinc-400">Home Directory</label>
+                <input
+                  value={editHome}
+                  onChange={(e) => setEditHome(e.target.value)}
+                  className="w-full rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1.5 font-mono text-xs text-white outline-none focus:border-brand/70"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] text-zinc-400">Primary Group</label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPrimaryPickerSearch("");
+                    setPrimaryPickerTarget("edit");
+                  }}
+                  className="flex w-full items-center justify-between rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1.5 text-xs text-white transition hover:border-brand/70"
+                >
+                  <span className="truncate">{editPrimaryGroup || "Select group"}</span>
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                </button>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] text-zinc-400">Comment</label>
+                <input
+                  value={editComment}
+                  onChange={(e) => setEditComment(e.target.value)}
+                  placeholder="Optional"
+                  className="w-full rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-brand/70"
+                />
+              </div>
+            </div>
+
+            {pinnedGroups.length > 0 && (
+              <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-[11px] text-zinc-400">Groups:</span>
+                {pinnedGroups.map((gName) => {
+                  const active = editExtraGroups.has(gName);
+                  return (
+                    <button
+                      key={gName}
+                      type="button"
+                      onClick={() =>
+                        setEditExtraGroups((prev) => {
+                          const next = new Set(prev);
+                          if (next.has(gName)) next.delete(gName);
+                          else next.add(gName);
+                          return next;
+                        })
+                      }
+                      className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
+                        active
+                          ? "liquid-btn-primary"
+                          : "border-white/15 bg-white/[0.04] text-zinc-300 hover:bg-white/10"
+                      }`}
+                    >
+                      {active ? "✓ " : "+ "}
+                      {gName}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </form>
+        </div>
       )}
 
       {/* Add User Modal */}
@@ -665,12 +728,12 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
         <Modal
           title={
             <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-orange-400/35 bg-orange-500/15 text-orange-300 shadow-[0_0_18px_rgba(249,115,22,0.25)]">
-                {editingUser ? <Pencil className="h-4 w-4" /> : <UserPlus className="h-5 w-5" />}
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-brand/40 bg-brand/15 text-brand">
+                <UserPlus className="h-5 w-5" />
               </div>
               <div>
                 <div className="text-base font-semibold text-white">
-                  {editingUser ? `Edit User: ${editingUser.username}` : "Create Linux User"}
+                  Create Linux User
                 </div>
                 <div className="text-xs font-normal text-zinc-400">
                   Configure account credentials, shell, and group access
@@ -699,10 +762,9 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                     value={newUsername}
                     onChange={(e) => setNewUsername(e.target.value)}
                     placeholder="e.g. john"
-                    disabled={editingUser !== null}
                     required
-                    autoFocus={!editingUser}
-                    className="w-full rounded-xl border border-white/20 bg-white/[0.06] py-2.5 pr-3.5 pl-10 text-white placeholder-zinc-500 outline-none transition focus:border-orange-400/80 focus:ring-2 focus:ring-orange-400/20 disabled:opacity-55"
+                    autoFocus
+                    className="w-full rounded-xl border border-white/20 bg-white/[0.06] py-2.5 pr-3.5 pl-10 text-white placeholder-zinc-500 outline-none transition focus:border-brand/80 focus:ring-2 focus:ring-brand/20"
                   />
                 </div>
               </div>
@@ -716,8 +778,8 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                     type={showNewPassword ? "text" : "password"}
                     value={newPassword}
                     onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder={editingUser ? "Leave blank to keep current" : "Optional"}
-                    className="w-full rounded-xl border border-white/20 bg-white/[0.06] py-2.5 pr-10 pl-10 text-white placeholder-zinc-500 outline-none transition focus:border-orange-400/80 focus:ring-2 focus:ring-orange-400/20"
+                    placeholder="Optional"
+                    className="w-full rounded-xl border border-white/20 bg-white/[0.06] py-2.5 pr-10 pl-10 text-white placeholder-zinc-500 outline-none transition focus:border-brand/80 focus:ring-2 focus:ring-brand/20"
                   />
                   <button
                     type="button"
@@ -725,11 +787,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                     className="absolute top-2.5 right-3 z-10 rounded p-0.5 text-zinc-400 hover:text-white"
                     aria-label={showNewPassword ? "Hide password" : "Show password"}
                   >
-                    {showNewPassword ? (
-                      <EyeOff className="h-4 w-4" />
-                    ) : (
-                      <Eye className="h-4 w-4" />
-                    )}
+                    {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                   </button>
                 </div>
               </div>
@@ -743,7 +801,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                 <select
                   value={newShell}
                   onChange={(e) => setNewShell(e.target.value)}
-                  className="w-full rounded-xl border border-white/20 bg-[#0d0d11] px-3.5 py-2.5 text-white outline-none focus:border-orange-400/80"
+                  className="w-full rounded-xl border border-white/20 bg-[#0d0d11] px-3.5 py-2.5 text-white outline-none focus:border-brand/80"
                 >
                   {shells.map((sh) => (
                     <option key={sh} value={sh}>
@@ -760,7 +818,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                   value={newHome}
                   onChange={(e) => setNewHome(e.target.value)}
                   placeholder={newUsername ? `/home/${newUsername}` : "/home/username"}
-                  className="w-full rounded-xl border border-white/20 bg-white/[0.06] px-3.5 py-2.5 text-white placeholder-zinc-500 outline-none focus:border-orange-400/80"
+                  className="w-full rounded-xl border border-white/20 bg-white/[0.06] px-3.5 py-2.5 text-white placeholder-zinc-500 outline-none focus:border-brand/80"
                 />
               </div>
             </div>
@@ -770,22 +828,22 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                 <label className="mb-1.5 block text-xs font-medium text-zinc-300">
                   Primary Group
                 </label>
-                <select
-                  value={newPrimaryGroup}
-                  onChange={(e) => setNewPrimaryGroup(e.target.value)}
-                  className="w-full rounded-xl border border-white/20 bg-[#0d0d11] px-3.5 py-2.5 text-white outline-none focus:border-orange-400/80"
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPrimaryPickerSearch("");
+                    setPrimaryPickerTarget("create");
+                  }}
+                  className="flex w-full items-center justify-between rounded-xl border border-white/20 bg-white/[0.06] px-3.5 py-2.5 text-sm text-white transition hover:border-brand/80"
                 >
-                  <option value="">
-                    {createPersonalGroup
-                      ? "Auto (create personal group)"
-                      : "Default (system users group)"}
-                  </option>
-                  {groups.map((g) => (
-                    <option key={g.name} value={g.name}>
-                      {g.name} (GID {g.gid})
-                    </option>
-                  ))}
-                </select>
+                  <span className="truncate">
+                    {newPrimaryGroup ||
+                      (createPersonalGroup
+                        ? "Auto (create personal group)"
+                        : "Default (system users group)")}
+                  </span>
+                  <ChevronDown className="h-4 w-4 shrink-0 text-zinc-400" />
+                </button>
               </div>
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-zinc-300">
@@ -795,12 +853,11 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                   value={newComment}
                   onChange={(e) => setNewComment(e.target.value)}
                   placeholder="Optional"
-                  className="w-full rounded-xl border border-white/20 bg-white/[0.06] px-3.5 py-2.5 text-white placeholder-zinc-500 outline-none focus:border-orange-400/80"
+                  className="w-full rounded-xl border border-white/20 bg-white/[0.06] px-3.5 py-2.5 text-white placeholder-zinc-500 outline-none focus:border-brand/80"
                 />
               </div>
             </div>
 
-            {/* Pinned Quick Roles + Selected Chips + All Groups */}
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-medium text-zinc-300">
@@ -810,7 +867,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                   value={groupFilter}
                   onChange={(e) => setGroupFilter(e.target.value)}
                   placeholder="Filter groups..."
-                  className="w-44 rounded-lg border border-white/15 bg-black/50 px-2.5 py-1 text-xs text-white placeholder-zinc-500 outline-none focus:border-orange-400/70"
+                  className="w-44 rounded-lg border border-white/15 bg-black/50 px-2.5 py-1 text-xs text-white placeholder-zinc-500 outline-none focus:border-brand/70"
                 />
               </div>
 
@@ -819,7 +876,6 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                   <span className="mr-1 text-[11px] text-zinc-400">Quick Roles:</span>
                   {pinnedGroups.map((gName) => {
                     const active = selectedExtraGroups.has(gName);
-                    const isAdminRole = gName === "sudo" || gName === "wheel";
                     return (
                       <button
                         key={gName}
@@ -827,9 +883,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                         onClick={() => toggleExtraGroup(gName)}
                         className={`rounded-full border px-2.5 py-0.5 text-xs font-medium transition ${
                           active
-                            ? isAdminRole
-                              ? "border-orange-400/60 bg-orange-500/25 text-orange-200"
-                              : "border-white/40 bg-white/20 text-white"
+                            ? "liquid-btn-primary"
                             : "border-white/15 bg-white/[0.04] text-zinc-300 hover:bg-white/10"
                         }`}
                       >
@@ -877,7 +931,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                         type="checkbox"
                         checked={checked}
                         onChange={() => toggleExtraGroup(g.name)}
-                        className="accent-orange-500"
+                        className="accent-brand"
                       />
                       <span className="truncate">{g.name}</span>
                     </label>
@@ -886,23 +940,20 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
               </div>
             </div>
 
-            {/* Clean Toggle Switches (create mode only) */}
-            {!editingUser && (
-              <div className="flex flex-wrap items-center gap-6 pt-1">
+            <div className="flex flex-wrap items-center gap-6 pt-1">
+              <ToggleSwitch
+                checked={createHome}
+                onChange={setCreateHome}
+                label="Create home directory"
+              />
+              {!newPrimaryGroup && (
                 <ToggleSwitch
-                  checked={createHome}
-                  onChange={setCreateHome}
-                  label="Create home directory"
+                  checked={createPersonalGroup}
+                  onChange={setCreatePersonalGroup}
+                  label="Create personal primary group"
                 />
-                {!newPrimaryGroup && (
-                  <ToggleSwitch
-                    checked={createPersonalGroup}
-                    onChange={setCreatePersonalGroup}
-                    label="Create personal primary group"
-                  />
-                )}
-              </div>
-            )}
+              )}
+            </div>
 
             <div className="flex justify-end gap-2.5 border-t border-white/10 pt-3">
               <button
@@ -915,18 +966,84 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
               <button
                 type="submit"
                 disabled={submitting}
-                className="rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-5 py-2.5 text-xs font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_6px_20px_rgba(249,115,22,0.35)] transition hover:brightness-110 disabled:opacity-60"
+                className="liquid-btn-primary rounded-xl px-5 py-2.5 text-xs font-semibold transition disabled:opacity-60"
               >
-                {submitting
-                  ? editingUser
-                    ? "Saving..."
-                    : "Creating..."
-                  : editingUser
-                  ? "Save Changes"
-                  : "Create User"}
+                {submitting ? "Creating..." : "Create User"}
               </button>
             </div>
           </form>
+        </Modal>
+      )}
+
+      {/* Searchable Primary Group Picker Modal */}
+      {primaryPickerTarget && (
+        <Modal
+          title={
+            <div className="flex items-center gap-2.5">
+              <Shield className="h-5 w-5 text-brand" />
+              <span>Select Primary Group</span>
+            </div>
+          }
+          onClose={() => setPrimaryPickerTarget(null)}
+          maxWidthClass="max-w-sm"
+        >
+          <div className="space-y-3 text-sm">
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-2.5 left-3 z-10 h-4 w-4 text-zinc-400" />
+              <input
+                value={primaryPickerSearch}
+                onChange={(e) => setPrimaryPickerSearch(e.target.value)}
+                placeholder="Search groups..."
+                autoFocus
+                className="w-full rounded-xl border border-white/15 bg-black/50 py-2 pr-3 pl-9 text-xs text-white placeholder-zinc-500 outline-none focus:border-brand/70"
+              />
+            </div>
+
+            <div className="max-h-64 space-y-1 overflow-y-auto pr-1">
+              {primaryPickerTarget === "create" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNewPrimaryGroup("");
+                    setPrimaryPickerTarget(null);
+                  }}
+                  className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left text-xs transition ${
+                    newPrimaryGroup === ""
+                      ? "border-brand/50 bg-brand/15 text-white"
+                      : "border-white/10 bg-white/[0.03] text-zinc-300 hover:bg-white/10"
+                  }`}
+                >
+                  <span>Auto / Default</span>
+                </button>
+              )}
+
+              {pickerGroups.map((g) => {
+                const active =
+                  primaryPickerTarget === "create"
+                    ? newPrimaryGroup === g.name
+                    : editPrimaryGroup === g.name;
+                return (
+                  <button
+                    key={g.name}
+                    type="button"
+                    onClick={() => {
+                      if (primaryPickerTarget === "create") setNewPrimaryGroup(g.name);
+                      else setEditPrimaryGroup(g.name);
+                      setPrimaryPickerTarget(null);
+                    }}
+                    className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left text-xs transition ${
+                      active
+                        ? "border-brand/50 bg-brand/15 text-white"
+                        : "border-white/10 bg-white/[0.03] text-zinc-200 hover:bg-white/10"
+                    }`}
+                  >
+                    <span className="font-medium">{g.name}</span>
+                    <span className="font-mono text-[11px] text-zinc-400">GID {g.gid}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
         </Modal>
       )}
 
@@ -935,7 +1052,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
         <Modal
           title={
             <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-orange-400/35 bg-orange-500/15 text-orange-300">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-brand/40 bg-brand/15 text-brand">
                 <Shield className="h-5 w-5" />
               </div>
               <span className="text-base font-semibold text-white">
@@ -960,7 +1077,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                 placeholder="e.g. developers"
                 required
                 autoFocus
-                className="w-full rounded-xl border border-white/20 bg-white/[0.06] px-3.5 py-2.5 text-white outline-none focus:border-orange-400/80"
+                className="w-full rounded-xl border border-white/20 bg-white/[0.06] px-3.5 py-2.5 text-white outline-none focus:border-brand/80"
               />
             </div>
             <div>
@@ -969,7 +1086,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                 value={newGroupGID}
                 onChange={(e) => setNewGroupGID(e.target.value)}
                 placeholder="Auto-assigned"
-                className="w-full rounded-xl border border-white/20 bg-white/[0.06] px-3.5 py-2.5 text-white outline-none focus:border-orange-400/80"
+                className="w-full rounded-xl border border-white/20 bg-white/[0.06] px-3.5 py-2.5 text-white outline-none focus:border-brand/80"
               />
             </div>
             <div className="flex justify-end gap-2 pt-2">
@@ -983,7 +1100,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
               <button
                 type="submit"
                 disabled={submitting}
-                className="rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 px-4 py-2 text-xs font-semibold text-white shadow-[0_4px_16px_rgba(249,115,22,0.35)] transition hover:brightness-110 disabled:opacity-60"
+                className="liquid-btn-primary rounded-xl px-4 py-2 text-xs font-semibold transition disabled:opacity-60"
               >
                 {submitting ? "Creating..." : "Create Group"}
               </button>
@@ -991,6 +1108,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
           </form>
         </Modal>
       )}
+
       {confirmTarget && (
         <ConfirmModal
           title={
@@ -1040,7 +1158,7 @@ function ToggleSwitch({
       <span
         className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition ${
           checked
-            ? "border-orange-400/70 bg-orange-500"
+            ? "border-brand/70 bg-brand"
             : "border-white/20 bg-white/10"
         }`}
       >

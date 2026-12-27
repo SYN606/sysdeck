@@ -1,10 +1,73 @@
 @import "tailwindcss";
 
+@theme {
+  --color-brand: var(--brand-1);
+  --color-brand-secondary: var(--brand-2);
+}
+
 :root {
   color-scheme: dark;
   --brand-1: #f97316;
   --brand-2: #f59e0b;
   --brand-rgb: 249, 115, 22;
+}
+
+/* Per-distro brand palettes */
+:root[data-distro="ubuntu"] {
+  --brand-1: #f97316;
+  --brand-2: #f59e0b;
+  --brand-rgb: 249, 115, 22;
+}
+
+:root[data-distro="fedora"] {
+  --brand-1: #3b82f6;
+  --brand-2: #2563eb;
+  --brand-rgb: 59, 130, 246;
+}
+
+:root[data-distro="arch"] {
+  --brand-1: #38bdf8;
+  --brand-2: #0284c7;
+  --brand-rgb: 56, 189, 248;
+}
+
+:root[data-distro="debian"] {
+  --brand-1: #f43f5e;
+  --brand-2: #e11d48;
+  --brand-rgb: 244, 63, 94;
+}
+
+:root[data-distro="manjaro"],
+:root[data-distro="mint"],
+:root[data-distro="opensuse"] {
+  --brand-1: #10b981;
+  --brand-2: #059669;
+  --brand-rgb: 16, 185, 129;
+}
+
+:root[data-distro="kali"],
+:root[data-distro="nixos"] {
+  --brand-1: #6366f1;
+  --brand-2: #4f46e5;
+  --brand-rgb: 99, 102, 241;
+}
+
+:root[data-distro="rhel"] {
+  --brand-1: #ef4444;
+  --brand-2: #dc2626;
+  --brand-rgb: 239, 68, 68;
+}
+
+:root[data-distro="pop"] {
+  --brand-1: #06b6d4;
+  --brand-2: #0891b2;
+  --brand-rgb: 6, 182, 212;
+}
+
+:root[data-distro="alpine"] {
+  --brand-1: #0ea5e9;
+  --brand-2: #0369a1;
+  --brand-rgb: 14, 165, 233;
 }
 
 body {
@@ -16,7 +79,7 @@ body {
   background-image:
     radial-gradient(circle at 10% 8%, rgba(var(--brand-rgb), 0.16), transparent 36%),
     radial-gradient(circle at 88% 18%, rgba(var(--brand-rgb), 0.08), transparent 38%),
-    radial-gradient(circle at 75% 88%, rgba(56, 189, 248, 0.08), transparent 42%),
+    radial-gradient(circle at 75% 88%, rgba(var(--brand-rgb), 0.06), transparent 42%),
     linear-gradient(180deg, #07070a 0%, #030305 100%);
   background-attachment: fixed;
 }
@@ -54,8 +117,8 @@ body {
 .liquid-overlay {
   background: linear-gradient(
     155deg,
-    rgba(24, 24, 30, 0.9) 0%,
-    rgba(12, 12, 16, 0.94) 100%
+    rgba(24, 24, 30, 0.92) 0%,
+    rgba(12, 12, 16, 0.95) 100%
   );
   backdrop-filter: blur(28px) saturate(180%);
   -webkit-backdrop-filter: blur(28px) saturate(180%);

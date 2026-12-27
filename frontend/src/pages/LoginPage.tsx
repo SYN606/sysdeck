@@ -93,14 +93,14 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
   return (
     <div className="relative flex min-h-screen w-full flex-col justify-between overflow-hidden bg-[#050507] p-6 sm:p-10 lg:px-14 lg:py-10">
       {/* Ambient light orbs that refract through the liquid glass */}
-      <div className="pointer-events-none absolute -top-28 -left-28 h-[560px] w-[560px] rounded-full bg-orange-500/20 blur-[150px]" />
-      <div className="pointer-events-none absolute top-1/3 right-1/4 h-[440px] w-[440px] rounded-full bg-amber-400/10 blur-[150px]" />
-      <div className="pointer-events-none absolute -bottom-32 left-1/3 h-[500px] w-[500px] rounded-full bg-sky-500/14 blur-[160px]" />
+      <div className="pointer-events-none absolute -top-28 -left-28 h-[560px] w-[560px] rounded-full bg-brand/20 blur-[150px]" />
+      <div className="pointer-events-none absolute top-1/3 right-1/4 h-[440px] w-[440px] rounded-full bg-brand-secondary/10 blur-[150px]" />
+      <div className="pointer-events-none absolute -bottom-32 left-1/3 h-[500px] w-[500px] rounded-full bg-brand/12 blur-[160px]" />
 
       {/* Top Bar: Brand left, Distro badge in top-right corner */}
       <header className="relative z-10 flex w-full items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-white/25 bg-gradient-to-br from-orange-500/35 via-amber-500/15 to-white/5 text-orange-200 shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_8px_24px_rgba(249,115,22,0.25)] backdrop-blur-xl">
+          <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-brand/40 bg-brand/20 text-brand shadow-[inset_0_1px_0_rgba(255,255,255,0.35)] backdrop-blur-xl">
             <Server className="h-5 w-5" />
           </div>
           <span className="text-lg font-semibold tracking-tight text-white">
@@ -117,8 +117,8 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
       {/* Main Content: Hero left, Liquid-Glass Sign-In Card right */}
       <main className="relative z-10 my-10 flex w-full flex-1 flex-col items-center justify-between gap-12 lg:flex-row">
         <section className="max-w-2xl space-y-6">
-          <div className="liquid-card inline-flex items-center gap-2 rounded-full px-3.5 py-1 text-xs font-medium text-orange-200">
-            <Sparkles className="h-3.5 w-3.5 text-orange-300" />
+          <div className="liquid-card inline-flex items-center gap-2 rounded-full px-3.5 py-1 text-xs font-medium text-brand">
+            <Sparkles className="h-3.5 w-3.5 text-brand" />
             Your server, effortlessly controlled.
           </div>
 
@@ -136,7 +136,7 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
                 key={label}
                 className="liquid-card flex items-start gap-3.5 rounded-2xl p-4 transition duration-200 hover:border-white/25 hover:bg-white/[0.06]"
               >
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white/[0.08] text-orange-300 shadow-[inset_0_1px_0_rgba(255,255,255,0.25)]">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/20 bg-white/[0.08] text-brand shadow-[inset_0_1px_0_rgba(255,255,255,0.25)]">
                   <Icon className="h-4 w-4" />
                 </div>
                 <div>
@@ -153,7 +153,7 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
         <section className="w-full max-w-md shrink-0">
           <div className="liquid-glass rounded-3xl p-8 sm:p-10 shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_24px_64px_rgba(0,0,0,0.75)]">
             <div className="mb-8">
-              <p className="text-xs font-semibold uppercase tracking-widest text-orange-400">
+              <p className="text-xs font-semibold uppercase tracking-widest text-brand">
                 Welcome Back
               </p>
               <h2 className="mt-1.5 text-2xl font-semibold tracking-tight text-white">
@@ -178,7 +178,7 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
                 <div className="relative">
                   <User className="pointer-events-none absolute top-3.5 left-3.5 z-10 h-4 w-4 text-zinc-400" />
                   <input
-                    className="w-full rounded-xl border border-white/20 bg-white/[0.06] py-3 pr-4 pl-10 text-sm text-white placeholder-zinc-500 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] outline-none backdrop-blur-md transition focus:border-orange-400/80 focus:bg-white/[0.09] focus:ring-2 focus:ring-orange-400/20"
+                    className="w-full rounded-xl border border-white/20 bg-white/[0.06] py-3 pr-4 pl-10 text-sm text-white placeholder-zinc-500 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] outline-none backdrop-blur-md transition focus:border-brand/80 focus:bg-white/[0.09] focus:ring-2 focus:ring-brand/20"
                     placeholder="e.g. john"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
@@ -196,7 +196,7 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
                   <Lock className="pointer-events-none absolute top-3.5 left-3.5 z-10 h-4 w-4 text-zinc-400" />
                   <input
                     type={showPassword ? "text" : "password"}
-                    className="w-full rounded-xl border border-white/20 bg-white/[0.06] py-3 pr-10 pl-10 text-sm text-white placeholder-zinc-500 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] outline-none backdrop-blur-md transition focus:border-orange-400/80 focus:bg-white/[0.09] focus:ring-2 focus:ring-orange-400/20"
+                    className="w-full rounded-xl border border-white/20 bg-white/[0.06] py-3 pr-10 pl-10 text-sm text-white placeholder-zinc-500 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] outline-none backdrop-blur-md transition focus:border-brand/80 focus:bg-white/[0.09] focus:ring-2 focus:ring-brand/20"
                     placeholder="Password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
@@ -220,7 +220,7 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
               <button
                 type="submit"
                 disabled={loading}
-                className="mt-2 w-full rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 py-3 text-sm font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_8px_28px_rgba(249,115,22,0.4)] transition hover:brightness-110 disabled:opacity-60"
+                className="liquid-btn-primary mt-2 w-full rounded-xl py-3 text-sm font-semibold transition disabled:opacity-60"
               >
                 {loading ? "Signing in..." : "Sign In"}
               </button>
@@ -235,13 +235,13 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
           href="https://syn606.wtf"
           target="_blank"
           rel="noopener noreferrer"
-          className="text-zinc-400 transition hover:text-orange-300"
+          className="text-zinc-400 transition hover:text-brand"
         >
           https://syn606.wtf
         </a>
         <div className="flex items-center gap-3 text-zinc-400">
           <span className="inline-flex items-center gap-1">
-            Built with <Heart className="h-3.5 w-3.5 fill-orange-400 text-orange-400" /> by syn
+            Built with <Heart className="h-3.5 w-3.5 fill-brand text-brand" /> by syn
           </span>
           <span className="text-zinc-600">·</span>
           <span>Built for speed and privacy</span>
