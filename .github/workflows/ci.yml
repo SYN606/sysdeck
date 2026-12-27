@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  frontend:
+    name: Frontend Build & Typecheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install dependencies & build
+        working-directory: frontend
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+
+      - name: Upload frontend dist
+        uses: actions/upload-artifact@v4
+        with:
+          name: ui-dist
+          path: frontend/dist
+
+  backend:
+    name: Go Backend Test & Build
+    runs-on: ubuntu-latest
+    needs: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+
+      - name: Install PAM development headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpam0g-dev
+
+      - name: Download embedded UI artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ui-dist
+          path: backend/cmd/server/ui_dist
+
+      - name: Test & build binary
+        working-directory: backend
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          go test ./...
+          go build -ldflags="-s -w" -o ../bin/sysdeck ./cmd/server

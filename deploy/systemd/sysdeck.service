@@ -1,0 +1,13 @@
+[Unit]
+Description=SysDeck Linux Administration Dashboard
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/sysdeck --listen :9090
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=false
+
+[Install]
+WantedBy=multi-user.target

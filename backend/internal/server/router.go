@@ -1,0 +1,157 @@
+package server
+
+import (
+	"encoding/json"
+	"io/fs"
+	"net/http"
+	"os"
+	"path"
+	"strings"
+
+	"github.com/user/sysdeck/internal/auth"
+	"github.com/user/sysdeck/internal/config"
+	"github.com/user/sysdeck/internal/files"
+	"github.com/user/sysdeck/internal/metrics"
+	"github.com/user/sysdeck/internal/pty"
+	"github.com/user/sysdeck/internal/users"
+)
+
+type loginRequest struct {
+	Username string `json:"username"`
+	Password string `json:"password"`
+}
+
+type elevateRequest struct {
+	Password string `json:"password"`
+}
+
+// NewRouter wires public, authenticated, and static UI routes.
+func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
+	mux := http.NewServeMux()
+	requireAuth := auth.Middleware(cfg.JWTSecret)
+
+	// Public auth routes
+	mux.HandleFunc("GET /api/auth/host", func(w http.ResponseWriter, r *http.Request) {
+		hostname, _ := os.Hostname()
+		distro, osID, osIDLike := metrics.ReadDistroInfo()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"hostname":     hostname,
+			"distribution": distro,
+			"os_id":        osID,
+			"os_id_like":   osIDLike,
+		})
+	})
+
+	mux.HandleFunc("POST /api/auth/login", func(w http.ResponseWriter, r *http.Request) {
+		var req loginRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid request body", http.StatusBadRequest)
+			return
+		}
+
+		user, err := auth.AuthenticatePAM(cfg.PAMService, req.Username, req.Password)
+		if err != nil {
+			http.Error(w, "invalid credentials", http.StatusUnauthorized)
+			return
+		}
+
+		token, err := auth.IssueToken(*user, cfg.JWTSecret, cfg.SessionTTL)
+		if err != nil {
+			http.Error(w, "failed to issue session", http.StatusInternalServerError)
+			return
+		}
+
+		auth.SetSessionCookie(w, token, cfg.SessionTTL, cfg.CookieSecure)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(user)
+	})
+
+	mux.HandleFunc("POST /api/auth/logout", func(w http.ResponseWriter, r *http.Request) {
+		auth.ClearSessionCookie(w, cfg.CookieSecure)
+		w.WriteHeader(http.StatusNoContent)
+	})
+
+	// Protected API routes
+	mux.Handle("GET /api/auth/me", requireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, _ := auth.UserFromContext(r.Context())
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(user)
+	})))
+
+	mux.Handle("POST /api/auth/elevate", requireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, _ := auth.UserFromContext(r.Context())
+		var req elevateRequest
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid request body", http.StatusBadRequest)
+			return
+		}
+		if err := auth.VerifySudoPassword(cfg.PAMService, user.Username, req.Password); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		user.IsAdmin = true
+		token, err := auth.IssueToken(user, cfg.JWTSecret, cfg.SessionTTL)
+		if err != nil {
+			http.Error(w, "failed to refresh session", http.StatusInternalServerError)
+			return
+		}
+		auth.SetSessionCookie(w, token, cfg.SessionTTL, cfg.CookieSecure)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(user)
+	})))
+
+	mux.Handle("POST /api/auth/drop-admin", requireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		user, _ := auth.UserFromContext(r.Context())
+		user.IsAdmin = false
+		token, err := auth.IssueToken(user, cfg.JWTSecret, cfg.SessionTTL)
+		if err != nil {
+			http.Error(w, "failed to refresh session", http.StatusInternalServerError)
+			return
+		}
+		auth.SetSessionCookie(w, token, cfg.SessionTTL, cfg.CookieSecure)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(user)
+	})))
+
+	mux.Handle("GET /api/metrics", requireAuth(http.HandlerFunc(metrics.HandleSnapshot)))
+	mux.Handle("GET /api/system/logs", requireAuth(http.HandlerFunc(metrics.HandleLogs)))
+	mux.Handle("GET /api/system/users-groups", requireAuth(http.HandlerFunc(users.HandleList)))
+	mux.Handle("POST /api/system/users", requireAuth(http.HandlerFunc(users.HandleCreateUser)))
+	mux.Handle("DELETE /api/system/users", requireAuth(http.HandlerFunc(users.HandleDeleteUser)))
+	mux.Handle("POST /api/system/groups", requireAuth(http.HandlerFunc(users.HandleCreateGroup)))
+	mux.Handle("DELETE /api/system/groups", requireAuth(http.HandlerFunc(users.HandleDeleteGroup)))
+	mux.Handle("GET /api/files", requireAuth(http.HandlerFunc(files.HandleList)))
+	mux.Handle("GET /api/files/read", requireAuth(http.HandlerFunc(files.HandleRead)))
+	mux.Handle("POST /api/files/write", requireAuth(http.HandlerFunc(files.HandleWrite)))
+	mux.Handle("POST /api/files/mkdir", requireAuth(http.HandlerFunc(files.HandleMkdir)))
+	mux.Handle("POST /api/files/chmod", requireAuth(http.HandlerFunc(files.HandleChmod)))
+	mux.Handle("POST /api/files/rename", requireAuth(http.HandlerFunc(files.HandleRename)))
+	mux.Handle("POST /api/files/upload", requireAuth(http.HandlerFunc(files.HandleUpload)))
+	mux.Handle("GET /api/files/download", requireAuth(http.HandlerFunc(files.HandleDownload)))
+	mux.Handle("POST /api/files/compress", requireAuth(http.HandlerFunc(files.HandleCompress)))
+	mux.Handle("POST /api/files/extract", requireAuth(http.HandlerFunc(files.HandleExtract)))
+	mux.Handle("POST /api/files/zip-download", requireAuth(http.HandlerFunc(files.HandleZipDownload)))
+	mux.Handle("DELETE /api/files", requireAuth(http.HandlerFunc(files.HandleDelete)))
+	mux.Handle("GET /api/ws/terminal", requireAuth(http.HandlerFunc(pty.HandleWebSocket)))
+
+	// Embedded frontend SPA fallback
+	if uiFS != nil {
+		fileServer := http.FileServer(http.FS(uiFS))
+		mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+			clean := strings.TrimPrefix(path.Clean(r.URL.Path), "/")
+			if clean == "" {
+				clean = "index.html"
+			}
+			if _, err := fs.Stat(uiFS, clean); err != nil {
+				r2 := r.Clone(r.Context())
+				r2.URL.Path = "/"
+				fileServer.ServeHTTP(w, r2)
+				return
+			}
+			fileServer.ServeHTTP(w, r)
+		})
+	}
+
+	return mux
+}

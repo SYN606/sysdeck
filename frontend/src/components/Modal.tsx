@@ -1,0 +1,51 @@
+import { useEffect } from "react";
+import { X } from "lucide-react";
+
+interface ModalProps {
+  title: React.ReactNode;
+  onClose: () => void;
+  children: React.ReactNode;
+  maxWidthClass?: string;
+}
+
+export default function Modal({
+  title,
+  onClose,
+  children,
+  maxWidthClass = "max-w-md",
+}: ModalProps) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        className={`liquid-glass w-full ${maxWidthClass} rounded-2xl p-6`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-3">
+          <div className="flex items-center gap-2.5 text-base font-semibold text-white">
+            {title}
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1 text-zinc-400 hover:bg-white/10 hover:text-white"
+            aria-label="Close modal"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
