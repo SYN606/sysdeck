@@ -4,6 +4,7 @@ import {
   ChevronRight,
   FilePlus2,
   FolderPlus,
+  HardDrive,
   Home,
   LayoutGrid,
   List,
@@ -22,6 +23,7 @@ interface FileToolbarProps {
   uploading: boolean;
   search: string;
   viewMode: "list" | "grid";
+  showDisks: boolean;
   onNavigate: (target: string) => void;
   onRefresh: () => void;
   onSearchChange: (val: string) => void;
@@ -29,6 +31,7 @@ interface FileToolbarProps {
   onNewFolder: () => void;
   onNewFile: () => void;
   onViewModeChange: (mode: "list" | "grid") => void;
+  onToggleDisks: () => void;
 }
 
 export default function FileToolbar({
@@ -39,6 +42,7 @@ export default function FileToolbar({
   uploading,
   search,
   viewMode,
+  showDisks,
   onNavigate,
   onRefresh,
   onSearchChange,
@@ -46,6 +50,7 @@ export default function FileToolbar({
   onNewFolder,
   onNewFile,
   onViewModeChange,
+  onToggleDisks,
 }: FileToolbarProps) {
   const [editingPath, setEditingPath] = useState(false);
   const [pathInput, setPathInput] = useState(path);
@@ -87,6 +92,17 @@ export default function FileToolbar({
           className="rounded-lg border border-white/10 bg-white/[0.04] p-2 text-zinc-200 transition hover:bg-white/10"
         >
           <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
+        </button>
+        <button
+          onClick={onToggleDisks}
+          title="Toggle Disks & Partitions sidebar"
+          className={`rounded-lg border p-2 transition ${
+            showDisks
+              ? "border-brand/45 bg-brand/15 text-brand"
+              : "border-white/10 bg-white/[0.04] text-zinc-200 hover:bg-white/10"
+          }`}
+        >
+          <HardDrive className="h-4 w-4" />
         </button>
 
         {editingPath ? (

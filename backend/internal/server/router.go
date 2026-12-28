@@ -18,6 +18,7 @@ import (
 	"github.com/user/sysdeck/internal/network"
 	"github.com/user/sysdeck/internal/pty"
 	"github.com/user/sysdeck/internal/security"
+	"github.com/user/sysdeck/internal/services"
 	"github.com/user/sysdeck/internal/users"
 )
 
@@ -158,6 +159,10 @@ func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 
 	mux.Handle("GET /api/metrics", requireAuth(http.HandlerFunc(metrics.HandleSnapshot)))
 	mux.Handle("GET /api/system/logs", requireAuth(http.HandlerFunc(metrics.HandleLogs)))
+	mux.Handle("GET /api/services", requireAuth(http.HandlerFunc(services.HandleList)))
+	mux.Handle("POST /api/services", requireAuth(http.HandlerFunc(services.HandleCreate)))
+	mux.Handle("GET /api/services/logs", requireAuth(http.HandlerFunc(services.HandleLogs)))
+	mux.Handle("POST /api/services/action", requireAuth(http.HandlerFunc(services.HandleAction)))
 	mux.Handle("GET /api/network/status", requireAuth(http.HandlerFunc(network.HandleStatus)))
 	mux.Handle("GET /api/network/connection", requireAuth(http.HandlerFunc(network.HandleConnectionDetails)))
 	mux.Handle("PUT /api/network/connection", requireAuth(http.HandlerFunc(network.HandleConnectionUpdate)))
@@ -190,6 +195,7 @@ func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 	mux.Handle("POST /api/system/groups", requireAuth(http.HandlerFunc(users.HandleCreateGroup)))
 	mux.Handle("DELETE /api/system/groups", requireAuth(http.HandlerFunc(users.HandleDeleteGroup)))
 	mux.Handle("GET /api/files", requireAuth(http.HandlerFunc(files.HandleList)))
+	mux.Handle("GET /api/files/mounts", requireAuth(http.HandlerFunc(files.HandleMounts)))
 	mux.Handle("GET /api/files/read", requireAuth(http.HandlerFunc(files.HandleRead)))
 	mux.Handle("POST /api/files/write", requireAuth(http.HandlerFunc(files.HandleWrite)))
 	mux.Handle("POST /api/files/mkdir", requireAuth(http.HandlerFunc(files.HandleMkdir)))
@@ -198,6 +204,10 @@ func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 	mux.Handle("POST /api/files/upload", requireAuth(http.HandlerFunc(files.HandleUpload)))
 	mux.Handle("GET /api/files/download", requireAuth(http.HandlerFunc(files.HandleDownload)))
 	mux.Handle("GET /api/files/stream", requireAuth(http.HandlerFunc(files.HandleStream)))
+	mux.Handle("GET /api/files/media/capabilities", requireAuth(http.HandlerFunc(files.HandleMediaCapabilities)))
+	mux.Handle("POST /api/files/media/hls", requireAuth(http.HandlerFunc(files.HandleMediaHLSStart)))
+	mux.Handle("GET /api/files/media/hls/{id}/{file}", requireAuth(http.HandlerFunc(files.HandleMediaHLSFile)))
+	mux.Handle("DELETE /api/files/media/hls/{id}", requireAuth(http.HandlerFunc(files.HandleMediaHLSStop)))
 	mux.Handle("POST /api/files/compress", requireAuth(http.HandlerFunc(files.HandleCompress)))
 	mux.Handle("POST /api/files/extract", requireAuth(http.HandlerFunc(files.HandleExtract)))
 	mux.Handle("POST /api/files/zip-download", requireAuth(http.HandlerFunc(files.HandleZipDownload)))

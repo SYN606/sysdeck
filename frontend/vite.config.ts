@@ -7,10 +7,30 @@ export default defineConfig({
   build: {
     rollupOptions: {
       output: {
-        manualChunks: {
-          react: ["react", "react-dom", "react-router-dom"],
-          xterm: ["@xterm/xterm", "@xterm/addon-fit"],
-          icons: ["lucide-react"],
+        manualChunks(id) {
+          if (
+            id.includes("node_modules/react/") ||
+            id.includes("node_modules/react-dom/") ||
+            id.includes("node_modules/react-router-dom/")
+          ) {
+            return "react";
+          }
+          if (id.includes("node_modules/@xterm/")) return "xterm";
+          if (id.includes("node_modules/lucide-react/")) return "icons";
+          if (id.includes("node_modules/hls.js/")) return "hls";
+          if (
+            id.includes("node_modules/@codemirror/lang-") ||
+            id.includes("node_modules/@codemirror/legacy-modes/")
+          ) {
+            return "codemirror-langs";
+          }
+          if (
+            id.includes("node_modules/@codemirror/") ||
+            id.includes("node_modules/@uiw/") ||
+            id.includes("node_modules/@lezer/")
+          ) {
+            return "codemirror-core";
+          }
         },
       },
     },

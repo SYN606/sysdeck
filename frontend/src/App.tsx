@@ -10,6 +10,7 @@ import type { UserIdentity } from "./types";
 const OverviewPage = lazy(() => import("./pages/OverviewPage"));
 const FilesPage = lazy(() => import("./pages/FilesPage"));
 const TerminalPage = lazy(() => import("./pages/TerminalPage"));
+const ServicesPage = lazy(() => import("./pages/ServicesPage"));
 const NetworkPage = lazy(() => import("./pages/NetworkPage"));
 const FirewallPage = lazy(() => import("./pages/FirewallPage"));
 const UsersPage = lazy(() => import("./pages/UsersPage"));
@@ -107,6 +108,16 @@ export default function App() {
             <Suspense fallback={<PageFallback />}>
               <TerminalPage />
             </Suspense>
+          }
+        />
+        <Route
+          path="services"
+          element={
+            user ? (
+              <Suspense fallback={<PageFallback />}>
+                <ServicesPage currentUser={user} />
+              </Suspense>
+            ) : null
           }
         />
         <Route

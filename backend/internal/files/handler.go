@@ -61,38 +61,21 @@ func ensureModifyAllowed(u auth.UserIdentity, targetPath string) error {
 	return errors.New("administrative (sudo) access required to modify files outside your home directory")
 }
 
-// ensureReadAllowed blocks non-admin users from reading sensitive/private files when the daemon runs as root.
+// ensureReadAllowed blocks non-admin users from reading paths they lack POSIX permission for when running as root.
 func ensureReadAllowed(u auth.UserIdentity, targetPath string) error {
 	if os.Geteuid() != 0 || u.IsAdmin {
 		return nil
 	}
 	clean := resolvePath(targetPath)
-	if isWithinHome(u, clean) {
-		return nil
-	}
 	// Block known sensitive system locations outright for non-admin sessions.
-	if clean == "/root" ||
-		strings.HasPrefix(clean, "/root"+string(filepath.Separator)) ||
+	if (u.UID != 0 && (clean == "/root" || strings.HasPrefix(clean, "/root"+string(filepath.Separator)))) ||
 		clean == "/etc/shadow" ||
 		clean == "/etc/gshadow" ||
 		clean == "/etc/sudoers" ||
 		strings.HasPrefix(clean, "/etc/sudoers.d"+string(filepath.Separator)) {
-		return errors.New("administrative (sudo) access required to read this path")
+		return errors.New("administrative (sudo) access required to access this path")
 	}
-	info, err := os.Stat(clean)
-	if err != nil {
-		return nil
-	}
-	// Require world-read (or world-exec for directories) outside $HOME.
-	perm := info.Mode().Perm()
-	if info.IsDir() {
-		if perm&0o005 != 0o005 {
-			return errors.New("administrative (sudo) access required to browse this directory")
-		}
-	} else if perm&0o004 == 0 {
-		return errors.New("administrative (sudo) access required to read this file")
-	}
-	return nil
+	return canUserAccessPath(u.Username, u.UID, u.GID, clean)
 }
 
 // isSafeExtractTarget prevents zip-slip path traversal outside destDir.

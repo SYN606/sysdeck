@@ -2,6 +2,7 @@ import { useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import {
   Activity,
+  Cog,
   Eye,
   EyeOff,
   Flame,
@@ -25,14 +26,27 @@ interface LayoutProps {
   onLogout: () => void;
 }
 
-const navItems = [
-  { to: "/", label: "Overview", icon: Activity },
-  { to: "/files", label: "Files", icon: FolderOpen },
-  { to: "/terminal", label: "Terminal", icon: Terminal },
-  { to: "/network", label: "Networking", icon: Network },
-  { to: "/firewall", label: "Firewall", icon: Flame },
-  { to: "/users", label: "Users & Groups", icon: Users },
+const navGroups = [
+  {
+    title: "Workspace",
+    items: [
+      { to: "/", label: "Overview", icon: Activity },
+      { to: "/files", label: "Files", icon: FolderOpen },
+      { to: "/terminal", label: "Terminal", icon: Terminal },
+    ],
+  },
+  {
+    title: "System",
+    items: [
+      { to: "/services", label: "Services", icon: Cog },
+      { to: "/network", label: "Networking", icon: Network },
+      { to: "/firewall", label: "Firewall", icon: Flame },
+      { to: "/users", label: "Users & Groups", icon: Users },
+    ],
+  },
 ];
+
+const allNavItems = navGroups.flatMap((g) => g.items);
 
 export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
   const location = useLocation();
@@ -43,9 +57,9 @@ export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
   const [elevating, setElevating] = useState(false);
 
   const activeNav =
-    navItems.find((item) =>
+    allNavItems.find((item) =>
       item.to === "/" ? location.pathname === "/" : location.pathname.startsWith(item.to)
-    ) ?? navItems[0];
+    ) ?? allNavItems[0];
 
   const handleElevate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,52 +93,89 @@ export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
 
   return (
     <div className="flex min-h-screen gap-4 p-4">
-      <aside className="liquid-glass flex w-56 shrink-0 flex-col justify-between rounded-2xl p-4">
-        <div>
-          <div className="mb-6 flex items-center gap-2.5 px-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl border border-brand/40 bg-brand/20 text-brand shadow-[inset_0_1px_0_rgba(255,255,255,0.3)]">
-              <Server className="h-4 w-4" />
+      <aside className="liquid-glass flex w-64 shrink-0 flex-col justify-between rounded-2xl p-4">
+        <div className="space-y-6">
+          {/* Brand Header */}
+          <div className="flex items-center gap-3 px-2 pt-1">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-brand/45 bg-brand/20 text-brand shadow-[inset_0_1px_0_rgba(255,255,255,0.3)]">
+              <Server className="h-5 w-5" />
             </div>
-            <span className="text-lg font-semibold tracking-tight text-white">
-              SysDeck
-            </span>
+            <div className="min-w-0">
+              <div className="text-xl font-bold tracking-tight text-white">SysDeck</div>
+              <div className="text-[11px] font-medium tracking-wide text-zinc-400">
+                System Console
+              </div>
+            </div>
           </div>
 
-          <nav className="flex flex-col gap-1.5">
-            {navItems.map(({ to, label, icon: Icon }) => (
-              <NavLink
-                key={to}
-                to={to}
-                end={to === "/"}
-                className={({ isActive }) =>
-                  `flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm font-medium transition ${
-                    isActive
-                      ? "liquid-btn-active"
-                      : "border border-transparent text-zinc-400 hover:bg-white/[0.06] hover:text-white"
-                  }`
-                }
-              >
-                <Icon className="h-4 w-4" />
-                {label}
-              </NavLink>
+          {/* Grouped Navigation */}
+          <nav className="space-y-5">
+            {navGroups.map((group) => (
+              <div key={group.title} className="space-y-1.5">
+                <div className="px-3 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                  {group.title}
+                </div>
+                <div className="flex flex-col gap-1">
+                  {group.items.map(({ to, label, icon: Icon }) => (
+                    <NavLink
+                      key={to}
+                      to={to}
+                      end={to === "/"}
+                      className={({ isActive }) =>
+                        `group relative flex items-center gap-3.5 rounded-xl px-3.5 py-2.5 text-[15px] font-medium transition ${
+                          isActive
+                            ? "liquid-btn-active font-semibold"
+                            : "border border-transparent text-zinc-400 hover:bg-white/[0.06] hover:text-white"
+                        }`
+                      }
+                    >
+                      {({ isActive }) => (
+                        <>
+                          {isActive && (
+                            <span className="absolute left-1.5 h-5 w-1 rounded-full bg-brand" />
+                          )}
+                          <Icon
+                            className={`h-[18px] w-[18px] shrink-0 transition ${
+                              isActive ? "text-brand" : "text-zinc-400 group-hover:text-zinc-200"
+                            }`}
+                          />
+                          <span className="truncate">{label}</span>
+                        </>
+                      )}
+                    </NavLink>
+                  ))}
+                </div>
+              </div>
             ))}
           </nav>
         </div>
 
-        <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2.5 text-xs">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-white/15 bg-white/10 text-zinc-200">
-              <User className="h-3.5 w-3.5" />
+        {/* User Footer Card */}
+        <div className="flex items-center justify-between gap-2 rounded-2xl border border-white/10 bg-white/[0.035] px-3.5 py-3">
+          <div className="flex min-w-0 items-center gap-3">
+            <div
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
+                user.is_admin
+                  ? "border-brand/40 bg-brand/15 text-brand"
+                  : "border-white/15 bg-white/10 text-zinc-200"
+              }`}
+            >
+              <User className="h-4 w-4" />
             </div>
-            <span className="truncate text-sm font-medium text-white">
-              {user.username}
-            </span>
+            <div className="min-w-0">
+              <div className="truncate text-[15px] font-semibold text-white">
+                {user.username}
+              </div>
+              <div className="text-[11px] text-zinc-400">
+                {user.is_admin ? "Administrator" : "Standard User"}
+              </div>
+            </div>
           </div>
           <button
             onClick={onLogout}
             title="Sign Out"
             aria-label="Sign Out"
-            className="rounded-lg border border-white/10 bg-white/[0.05] p-1.5 text-zinc-300 transition hover:bg-white/15 hover:text-white"
+            className="rounded-xl border border-white/10 bg-white/[0.05] p-2 text-zinc-300 transition hover:bg-white/15 hover:text-white"
           >
             <LogOut className="h-4 w-4" />
           </button>

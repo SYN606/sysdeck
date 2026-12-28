@@ -24,3 +24,7 @@ type DiskStats struct {
 func readDiskStats(dirPath string) DiskStats {
 	return DiskStats{}
 }
+
+func canUserAccessPath(username string, uid, gid uint32, targetPath string) error {
+	return nil
+}

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Archive,
   ArrowDownAZ,
@@ -15,19 +15,20 @@ import {
   Pencil,
   Play,
   RefreshCw,
-  Settings,
   Trash2,
   Upload,
 } from "lucide-react";
 import ConfirmModal from "../components/ConfirmModal";
 import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
-import FileEditorPane from "../components/FileEditorPane";
 import FileIcon from "../components/FileIcon";
+import FileDrivesSidebar, { type StorageDevice } from "../components/files/FileDrivesSidebar";
+import FileSettingsModal, { type PreferredMediaQuality, type SortKey } from "../components/files/FileSettingsModal";
 import FileStatusBar, { type DiskStats } from "../components/files/FileStatusBar";
 import FileToolbar from "../components/files/FileToolbar";
-import MediaPlayerModal from "../components/files/MediaPlayerModal";
-import Modal from "../components/Modal";
 import PropertiesModal from "../components/PropertiesModal";
+
+const FileEditorPane = lazy(() => import("../components/FileEditorPane"));
+const MediaPlayerModal = lazy(() => import("../components/files/MediaPlayerModal"));
 import { getCookie, setCookie } from "../utils/cookies";
 import { formatBytes, formatDate } from "../utils/format";
 import { getMediaKind } from "../utils/media";
@@ -36,8 +37,6 @@ import type { FileEntry } from "../types";
 interface FilesPageProps {
   homeDir: string;
 }
-
-type SortKey = "name" | "owner" | "size" | "mod_time";
 
 export default function FilesPage({ homeDir }: FilesPageProps) {
   const [path, setPath] = useState(homeDir);
@@ -53,6 +52,22 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
   const [showHidden, setShowHidden] = useState<boolean>(() =>
     getCookie("sysdeck_fm_hidden") === "true"
   );
+  const [showDisks, setShowDisks] = useState<boolean>(() =>
+    getCookie("sysdeck_fm_disks") !== "false"
+  );
+  const [editorFontSize, setEditorFontSize] = useState<number>(() => {
+    const saved = Number(getCookie("sysdeck_fm_editor_fs"));
+    return Number.isFinite(saved) && saved >= 11 && saved <= 22 ? saved : 13;
+  });
+  const [editorWordWrap, setEditorWordWrap] = useState<boolean>(() =>
+    getCookie("sysdeck_fm_editor_wrap") === "true"
+  );
+  const [mediaQuality, setMediaQuality] = useState<PreferredMediaQuality>(() => {
+    const saved = getCookie("sysdeck_fm_media_q");
+    return saved === "direct" || saved === "720p" || saved === "480p" ? saved : "auto";
+  });
+  const [devices, setDevices] = useState<StorageDevice[]>([]);
+  const [loadingDevices, setLoadingDevices] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>(() => {
     const saved = getCookie("sysdeck_fm_sort_key");
@@ -100,6 +115,48 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
     setCookie("sysdeck_fm_sort_asc", String(sortAsc), 7);
   }, [sortAsc]);
 
+  useEffect(() => {
+    setCookie("sysdeck_fm_disks", String(showDisks), 7);
+  }, [showDisks]);
+
+  useEffect(() => {
+    setCookie("sysdeck_fm_editor_fs", String(editorFontSize), 7);
+  }, [editorFontSize]);
+
+  useEffect(() => {
+    setCookie("sysdeck_fm_editor_wrap", String(editorWordWrap), 7);
+  }, [editorWordWrap]);
+
+  useEffect(() => {
+    setCookie("sysdeck_fm_media_q", mediaQuality, 7);
+  }, [mediaQuality]);
+
+  const resetSettings = () => {
+    setShowHidden(false);
+    setShowDisks(true);
+    setViewMode("list");
+    setSortKey("name");
+    setSortAsc(true);
+    setEditorFontSize(13);
+    setEditorWordWrap(false);
+    setMediaQuality("auto");
+  };
+
+  const loadMounts = useCallback(async () => {
+    setLoadingDevices(true);
+    try {
+      const res = await fetch("/api/files/mounts");
+      if (res.ok) {
+        const data = await res.json();
+        setDevices(data.devices ?? []);
+      }
+    } catch {
+      // Non-fatal: directory listing still works if mount scan fails
+    } finally {
+      setLoadingDevices(false);
+    }
+  }, []);
+
   const loadDir = useCallback(async (targetPath: string) => {
     setLoading(true);
     setError("");
@@ -124,6 +181,7 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
 
   useEffect(() => {
     loadDir(path);
+    loadMounts();
   }, []);
 
   const openEntry = async (entry: FileEntry) => {
@@ -475,7 +533,8 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
     <div
       className="flex h-[calc(100vh-6.25rem)] flex-col gap-3"
       onContextMenu={(e) => {
-        if ((e.target as HTMLElement).tagName !== "TEXTAREA") {
+        const target = e.target as HTMLElement;
+        if (target.tagName !== "TEXTAREA" && !target.closest(".cm-editor")) {
           e.preventDefault();
           setMenuState({ x: e.clientX, y: e.clientY, entry: null });
         }
@@ -491,13 +550,18 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
           uploading={uploading}
           search={search}
           viewMode={viewMode}
+          showDisks={showDisks}
           onNavigate={loadDir}
-          onRefresh={() => loadDir(path)}
+          onRefresh={() => {
+            loadDir(path);
+            loadMounts();
+          }}
           onSearchChange={setSearch}
           onUploadClick={() => fileInputRef.current?.click()}
           onNewFolder={handleNewFolder}
           onNewFile={handleNewFile}
           onViewModeChange={setViewMode}
+          onToggleDisks={() => setShowDisks((v) => !v)}
         />
         <input
           ref={fileInputRef}
@@ -513,10 +577,19 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
           </div>
         )}
 
-        {/* Split Body: Directory Listing + Centralized Text Editor */}
+        {/* Split Body: Disks Sidebar + Directory Listing + Centralized Text Editor */}
         <div className="flex min-h-0 flex-1 divide-x divide-white/10">
+          {showDisks && (
+            <FileDrivesSidebar
+              currentPath={path}
+              homeDir={homeDir}
+              devices={devices}
+              loading={loadingDevices}
+              onNavigate={loadDir}
+            />
+          )}
           <div
-            className={`min-h-0 flex-1 overflow-auto p-2 transition ${
+            className={`min-h-0 min-w-0 flex-1 overflow-auto p-2 transition ${
               dragActive ? "ring-2 ring-inset ring-brand/60 bg-brand/[0.05]" : ""
             }`}
             onDragOver={(e) => {
@@ -596,20 +669,22 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
                             className="accent-brand"
                           />
                         </td>
-                        <td className="flex items-center gap-3 px-3.5 py-2.5 text-zinc-100">
-                          <FileIcon entry={entry} />
-                          <span className="truncate">{entry.name}</span>
+                        <td className="min-w-[160px] max-w-[260px] px-3.5 py-2.5 text-zinc-100">
+                          <div className="flex items-center gap-3">
+                            <FileIcon entry={entry} />
+                            <span className="truncate">{entry.name}</span>
+                          </div>
                         </td>
-                        <td className="px-3.5 py-2.5 font-mono text-[13px] text-zinc-400">
+                        <td className="whitespace-nowrap px-3.5 py-2.5 font-mono text-[13px] text-zinc-400">
                           {entry.owner}:{entry.group}
                         </td>
-                        <td className="px-3.5 py-2.5 font-mono text-[13px] text-zinc-400">
+                        <td className="whitespace-nowrap px-3.5 py-2.5 font-mono text-[13px] text-zinc-400">
                           {entry.mode}
                         </td>
-                        <td className="px-3.5 py-2.5 text-right text-zinc-400">
+                        <td className="whitespace-nowrap px-3.5 py-2.5 text-right text-zinc-400">
                           {entry.is_dir ? "—" : formatBytes(entry.size)}
                         </td>
-                        <td className="px-3.5 py-2.5 text-zinc-400">
+                        <td className="whitespace-nowrap px-3.5 py-2.5 text-zinc-400">
                           {formatDate(entry.mod_time)}
                         </td>
                       </tr>
@@ -658,16 +733,27 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
           </div>
 
           {editorPath && (
-            <FileEditorPane
-              path={editorPath}
-              content={editorContent}
-              isDirty={isDirty}
-              saving={saving}
-              saveNotice={saveNotice}
-              onChange={setEditorContent}
-              onSave={handleSave}
-              onClose={() => setEditorPath(null)}
-            />
+            <Suspense
+              fallback={
+                <div className="flex w-96 shrink-0 items-center justify-center bg-[#07070a] text-xs text-zinc-400">
+                  Loading editor...
+                </div>
+              }
+            >
+              <FileEditorPane
+                path={editorPath}
+                content={editorContent}
+                isDirty={isDirty}
+                saving={saving}
+                saveNotice={saveNotice}
+                fontSize={editorFontSize}
+                wordWrap={editorWordWrap}
+                onFontSizeChange={setEditorFontSize}
+                onChange={setEditorContent}
+                onSave={handleSave}
+                onClose={() => setEditorPath(null)}
+              />
+            </Suspense>
           )}
         </div>
 
@@ -712,16 +798,19 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
         if (!kind) return null;
         const idx = mediaEntries.findIndex((e) => e.path === mediaEntry.path);
         return (
-          <MediaPlayerModal
-            entry={mediaEntry}
-            kind={kind}
-            hasPrev={idx > 0}
-            hasNext={idx >= 0 && idx < mediaEntries.length - 1}
-            onPrev={() => idx > 0 && setMediaEntry(mediaEntries[idx - 1])}
-            onNext={() => idx >= 0 && idx < mediaEntries.length - 1 && setMediaEntry(mediaEntries[idx + 1])}
-            onDownload={handleDownload}
-            onClose={() => setMediaEntry(null)}
-          />
+          <Suspense fallback={null}>
+            <MediaPlayerModal
+              entry={mediaEntry}
+              kind={kind}
+              preferredQuality={mediaQuality}
+              hasPrev={idx > 0}
+              hasNext={idx >= 0 && idx < mediaEntries.length - 1}
+              onPrev={() => idx > 0 && setMediaEntry(mediaEntries[idx - 1])}
+              onNext={() => idx >= 0 && idx < mediaEntries.length - 1 && setMediaEntry(mediaEntries[idx + 1])}
+              onDownload={handleDownload}
+              onClose={() => setMediaEntry(null)}
+            />
+          </Suspense>
         );
       })()}
 
@@ -741,58 +830,26 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
       )}
 
       {showSettings && (
-        <Modal
-          title={
-            <div className="flex items-center gap-2.5">
-              <Settings className="h-5 w-5 text-brand" />
-              <span>File Manager Settings</span>
-            </div>
-          }
+        <FileSettingsModal
+          showHidden={showHidden}
+          showDisks={showDisks}
+          viewMode={viewMode}
+          sortKey={sortKey}
+          sortAsc={sortAsc}
+          editorFontSize={editorFontSize}
+          editorWordWrap={editorWordWrap}
+          mediaQuality={mediaQuality}
+          onShowHiddenChange={setShowHidden}
+          onShowDisksChange={setShowDisks}
+          onViewModeChange={setViewMode}
+          onSortKeyChange={setSortKey}
+          onSortAscChange={setSortAsc}
+          onEditorFontSizeChange={setEditorFontSize}
+          onEditorWordWrapChange={setEditorWordWrap}
+          onMediaQualityChange={setMediaQuality}
+          onResetDefaults={resetSettings}
           onClose={() => setShowSettings(false)}
-          maxWidthClass="max-w-sm"
-        >
-          <div className="space-y-4 text-sm text-zinc-300">
-            <label className="flex cursor-pointer items-center justify-between rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-3">
-              <div>
-                <div className="font-medium text-white">Show hidden files</div>
-                <div className="text-xs text-zinc-400">Display dotfiles starting with &quot;.&quot;</div>
-              </div>
-              <input
-                type="checkbox"
-                checked={showHidden}
-                onChange={(e) => setShowHidden(e.target.checked)}
-                className="h-4 w-4 accent-brand"
-              />
-            </label>
-
-            <div className="flex items-center justify-between rounded-xl border border-white/10 bg-white/[0.03] px-3.5 py-3">
-              <div>
-                <div className="font-medium text-white">Default layout</div>
-                <div className="text-xs text-zinc-400">List table or icon grid</div>
-              </div>
-              <div className="flex overflow-hidden rounded-lg border border-white/15">
-                <button
-                  type="button"
-                  onClick={() => setViewMode("list")}
-                  className={`px-2.5 py-1 text-xs ${
-                    viewMode === "list" ? "bg-brand text-white" : "bg-white/[0.04] text-zinc-300"
-                  }`}
-                >
-                  List
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewMode("grid")}
-                  className={`px-2.5 py-1 text-xs ${
-                    viewMode === "grid" ? "bg-brand text-white" : "bg-white/[0.04] text-zinc-300"
-                  }`}
-                >
-                  Grid
-                </button>
-              </div>
-            </div>
-          </div>
-        </Modal>
+        />
       )}
     </div>
   );
