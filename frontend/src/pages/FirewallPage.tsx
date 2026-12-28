@@ -13,8 +13,10 @@ import {
 } from "lucide-react";
 import CommandBox from "../components/CommandBox";
 import ConfirmModal from "../components/ConfirmModal";
+import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
 import Modal from "../components/Modal";
 import ToggleSwitch from "../components/ToggleSwitch";
+import { isEditableTarget } from "../utils/contextMenu";
 import type { UserIdentity } from "../types";
 
 interface ZoneDetails {
@@ -77,6 +79,7 @@ export default function FirewallPage({ currentUser }: FirewallPageProps) {
   const [showNewZone, setShowNewZone] = useState(false);
   const [newZoneName, setNewZoneName] = useState("");
   const [confirmDeleteZone, setConfirmDeleteZone] = useState<string | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 
   const loadStatus = useCallback(async (zoneOverride?: string) => {
     setLoading(true);
@@ -240,8 +243,30 @@ export default function FirewallPage({ currentUser }: FirewallPageProps) {
   const forwardPorts = details?.forward_ports ?? [];
   const sysIfaces = status?.system_interfaces ?? [];
 
+  const menuItems: ContextMenuItem[] = [
+    { label: "Refresh Firewall", icon: RefreshCw, onClick: () => loadStatus(activeZone) },
+    ...(currentUser.is_admin
+      ? [
+          {
+            label: "New Zone",
+            icon: Plus,
+            onClick: () => setShowNewZone(true),
+            dividerBefore: true,
+          },
+        ]
+      : []),
+  ];
+
   return (
-    <div className="space-y-4">
+    <div
+      className="space-y-4"
+      onContextMenu={(e) => {
+        if (isEditableTarget(e.target)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setMenu({ x: e.clientX, y: e.clientY });
+      }}
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-xs text-zinc-400">
           <Flame className="h-4 w-4 text-brand" />
@@ -831,6 +856,15 @@ export default function FirewallPage({ currentUser }: FirewallPageProps) {
             );
           }}
           onClose={() => setConfirmDeleteZone(null)}
+        />
+      )}
+
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={menuItems}
+          onClose={() => setMenu(null)}
         />
       )}
     </div>

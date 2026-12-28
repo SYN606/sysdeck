@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Activity,
   Cog,
@@ -10,6 +10,8 @@ import {
   Lock,
   LogOut,
   Network,
+  RefreshCw,
+  ScrollText,
   Server,
   Shield,
   ShieldCheck,
@@ -17,7 +19,9 @@ import {
   User,
   Users,
 } from "lucide-react";
+import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
 import Modal from "./Modal";
+import { isEditableTarget } from "../utils/contextMenu";
 import type { UserIdentity } from "../types";
 
 interface LayoutProps {
@@ -39,6 +43,7 @@ const navGroups = [
     title: "System",
     items: [
       { to: "/services", label: "Services", icon: Cog },
+      { to: "/logs", label: "Logs", icon: ScrollText },
       { to: "/network", label: "Networking", icon: Network },
       { to: "/firewall", label: "Firewall", icon: Flame },
       { to: "/users", label: "Users & Groups", icon: Users },
@@ -50,11 +55,13 @@ const allNavItems = navGroups.flatMap((g) => g.items);
 
 export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
   const location = useLocation();
+  const navigate = useNavigate();
   const [showSudoModal, setShowSudoModal] = useState(false);
   const [sudoPassword, setSudoPassword] = useState("");
   const [showSudoPassword, setShowSudoPassword] = useState(false);
   const [sudoError, setSudoError] = useState("");
   const [elevating, setElevating] = useState(false);
+  const [globalMenu, setGlobalMenu] = useState<{ x: number; y: number } | null>(null);
 
   const activeNav =
     allNavItems.find((item) =>
@@ -91,8 +98,35 @@ export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
     }
   };
 
+  const globalMenuItems: ContextMenuItem[] = [
+    ...allNavItems.map((item) => ({
+      label: item.label,
+      icon: item.icon,
+      onClick: () => navigate(item.to),
+    })),
+    {
+      label: "Reload App",
+      icon: RefreshCw,
+      onClick: () => window.location.reload(),
+      dividerBefore: true,
+    },
+    {
+      label: "Sign Out",
+      icon: LogOut,
+      onClick: onLogout,
+      danger: true,
+    },
+  ];
+
   return (
-    <div className="flex min-h-screen gap-4 p-4">
+    <div
+      className="flex min-h-screen gap-4 p-4"
+      onContextMenu={(e) => {
+        if (isEditableTarget(e.target)) return;
+        e.preventDefault();
+        setGlobalMenu({ x: e.clientX, y: e.clientY });
+      }}
+    >
       <aside className="liquid-glass flex w-64 shrink-0 flex-col justify-between rounded-2xl p-4">
         <div className="space-y-6">
           {/* Brand Header */}
@@ -225,6 +259,15 @@ export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
           <Outlet />
         </main>
       </div>
+
+      {globalMenu && (
+        <ContextMenu
+          x={globalMenu.x}
+          y={globalMenu.y}
+          items={globalMenuItems}
+          onClose={() => setGlobalMenu(null)}
+        />
+      )}
 
       {/* Sudo Elevation Modal */}
       {showSudoModal && (

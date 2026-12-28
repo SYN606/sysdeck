@@ -14,6 +14,7 @@ import (
 	"github.com/user/sysdeck/internal/files"
 	"github.com/user/sysdeck/internal/firewall"
 	"github.com/user/sysdeck/internal/httputil"
+	"github.com/user/sysdeck/internal/logs"
 	"github.com/user/sysdeck/internal/metrics"
 	"github.com/user/sysdeck/internal/network"
 	"github.com/user/sysdeck/internal/pty"
@@ -62,6 +63,11 @@ func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 		var req loginRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			http.Error(w, "invalid request body", http.StatusBadRequest)
+			return
+		}
+		req.Username = strings.TrimSpace(req.Username)
+		if req.Username == "" || len(req.Username) > 64 {
+			http.Error(w, "invalid credentials", http.StatusUnauthorized)
 			return
 		}
 
@@ -159,8 +165,14 @@ func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 
 	mux.Handle("GET /api/metrics", requireAuth(http.HandlerFunc(metrics.HandleSnapshot)))
 	mux.Handle("GET /api/system/logs", requireAuth(http.HandlerFunc(metrics.HandleLogs)))
+	mux.Handle("GET /api/logs", requireAuth(http.HandlerFunc(logs.HandleLogs)))
+	mux.Handle("GET /api/logs/sources", requireAuth(http.HandlerFunc(logs.HandleSources)))
 	mux.Handle("GET /api/services", requireAuth(http.HandlerFunc(services.HandleList)))
 	mux.Handle("POST /api/services", requireAuth(http.HandlerFunc(services.HandleCreate)))
+	mux.Handle("PUT /api/services", requireAuth(http.HandlerFunc(services.HandleUpdate)))
+	mux.Handle("DELETE /api/services", requireAuth(http.HandlerFunc(services.HandleDelete)))
+	mux.Handle("GET /api/services/unit", requireAuth(http.HandlerFunc(services.HandleGetUnit)))
+	mux.Handle("POST /api/services/validate", requireAuth(http.HandlerFunc(services.HandleValidate)))
 	mux.Handle("GET /api/services/logs", requireAuth(http.HandlerFunc(services.HandleLogs)))
 	mux.Handle("POST /api/services/action", requireAuth(http.HandlerFunc(services.HandleAction)))
 	mux.Handle("GET /api/network/status", requireAuth(http.HandlerFunc(network.HandleStatus)))

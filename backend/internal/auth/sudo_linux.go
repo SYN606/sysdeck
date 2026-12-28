@@ -3,12 +3,14 @@
 package auth
 
 import (
-	"bytes"
+	"context"
 	"errors"
 	"os"
-	"os/exec"
 	"os/user"
 	"slices"
+	"time"
+
+	"github.com/user/sysdeck/internal/cmdexec"
 )
 
 // CanElevate checks whether the user is root or belongs to a sudo-capable group.
@@ -47,10 +49,8 @@ func VerifySudoPassword(pamService, username, password string) error {
 		return err
 	}
 
-	// Unprivileged mode fallback: verify via sudo -S -v
-	cmd := exec.Command("sudo", "-S", "-k", "-v")
-	cmd.Stdin = bytes.NewBufferString(password + "\n")
-	if out, err := cmd.CombinedOutput(); err != nil {
+	// Unprivileged mode fallback: verify via sudo -S -v with bounded timeout
+	if out, err := cmdexec.CombinedOutputWithStdin(context.Background(), 10*time.Second, password+"\n", "sudo", "-S", "-k", "-v"); err != nil {
 		return errors.New("sudo verification failed: " + string(out))
 	}
 	return nil

@@ -123,7 +123,7 @@ type updateUserRequest struct {
 	Password     string   `json:"password"`
 	Shell        string   `json:"shell"`
 	HomeDir      string   `json:"home_dir"`
-	Comment      string   `json:"comment"`
+	Comment      *string  `json:"comment"`
 	PrimaryGroup string   `json:"primary_group"`
 	Groups       []string `json:"groups"`
 }
@@ -156,7 +156,9 @@ func HandleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	if strings.TrimSpace(req.HomeDir) != "" {
 		args = append(args, "-d", strings.TrimSpace(req.HomeDir))
 	}
-	args = append(args, "-c", strings.TrimSpace(req.Comment))
+	if req.Comment != nil {
+		args = append(args, "-c", strings.TrimSpace(*req.Comment))
+	}
 	if strings.TrimSpace(req.PrimaryGroup) != "" {
 		args = append(args, "-g", strings.TrimSpace(req.PrimaryGroup))
 	}

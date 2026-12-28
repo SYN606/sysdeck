@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { Minus, Plus, RotateCcw } from "lucide-react";
+import { ClipboardPaste, Copy, Eraser, Minus, Plus, RotateCcw } from "lucide-react";
 import "@xterm/xterm/css/xterm.css";
+import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
 
 export default function TerminalPage() {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -15,6 +16,7 @@ export default function TerminalPage() {
     const parsed = saved ? parseInt(saved, 10) : 14;
     return Number.isFinite(parsed) && parsed >= 10 && parsed <= 28 ? parsed : 14;
   });
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     localStorage.setItem("sysdeck_term_font_size", String(fontSize));
@@ -99,8 +101,49 @@ export default function TerminalPage() {
   const adjustFont = (delta: number) =>
     setFontSize((prev) => Math.min(28, Math.max(10, prev + delta)));
 
+  const menuItems: ContextMenuItem[] = [
+    {
+      label: "Copy Selection",
+      icon: Copy,
+      onClick: () => {
+        const sel = termRef.current?.getSelection();
+        if (sel) navigator.clipboard?.writeText(sel);
+      },
+    },
+    {
+      label: "Paste",
+      icon: ClipboardPaste,
+      onClick: async () => {
+        try {
+          const text = await navigator.clipboard.readText();
+          if (text && wsRef.current?.readyState === WebSocket.OPEN) {
+            wsRef.current.send(text);
+          }
+        } catch {
+          // Clipboard read permission denied
+        }
+      },
+    },
+    {
+      label: "Clear Terminal",
+      icon: Eraser,
+      onClick: () => termRef.current?.clear(),
+      dividerBefore: true,
+    },
+    { label: "Increase Font Size", icon: Plus, onClick: () => adjustFont(1), dividerBefore: true },
+    { label: "Decrease Font Size", icon: Minus, onClick: () => adjustFont(-1) },
+    { label: "Reset Font Size", icon: RotateCcw, onClick: () => setFontSize(14) },
+  ];
+
   return (
-    <div className="liquid-glass flex h-[calc(100vh-6.25rem)] flex-col overflow-hidden rounded-2xl">
+    <div
+      className="liquid-glass flex h-[calc(100vh-6.25rem)] flex-col overflow-hidden rounded-2xl"
+      onContextMenu={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        setMenu({ x: e.clientX, y: e.clientY });
+      }}
+    >
       <div className="flex items-center justify-between border-b border-white/10 bg-white/[0.03] px-4 py-2.5">
         <h1 className="text-sm font-semibold text-white">Web Terminal</h1>
         <div className="flex items-center gap-1.5 text-xs">
@@ -134,6 +177,15 @@ export default function TerminalPage() {
       </div>
 
       <div ref={containerRef} className="min-h-0 flex-1 bg-[#070709] p-3" />
+
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={menuItems}
+          onClose={() => setMenu(null)}
+        />
+      )}
     </div>
   );
 }

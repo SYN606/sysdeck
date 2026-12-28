@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
+	"strconv"
 	"syscall"
 
 	"github.com/creack/pty"
@@ -19,29 +21,40 @@ type Session struct {
 }
 
 // StartUserShell launches an interactive login shell inside a PTY as the authenticated Linux user.
-func StartUserShell(user auth.UserIdentity, rows, cols uint16) (*Session, error) {
-	shell := user.Shell
+func StartUserShell(u auth.UserIdentity, rows, cols uint16) (*Session, error) {
+	shell := u.Shell
 	if shell == "" {
 		shell = "/bin/bash"
 	}
 
 	cmd := exec.Command(shell, "-l")
-	cmd.Dir = user.HomeDir
+	cmd.Dir = u.HomeDir
 	cmd.Env = []string{
 		"TERM=xterm-256color",
-		"HOME=" + user.HomeDir,
-		"USER=" + user.Username,
-		"LOGNAME=" + user.Username,
+		"HOME=" + u.HomeDir,
+		"USER=" + u.Username,
+		"LOGNAME=" + u.Username,
 		"SHELL=" + shell,
 		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
 	}
 
-	// Drop privileges to the logged-in user when the daemon runs as root.
-	if os.Geteuid() == 0 && user.UID != 0 {
+	// Drop privileges (including supplementary groups) to the logged-in user when running as root.
+	if os.Geteuid() == 0 && u.UID != 0 {
+		var suppGroups []uint32
+		if usr, err := user.Lookup(u.Username); err == nil {
+			if ids, err := usr.GroupIds(); err == nil {
+				for _, idStr := range ids {
+					if gid, err := strconv.ParseUint(idStr, 10, 32); err == nil {
+						suppGroups = append(suppGroups, uint32(gid))
+					}
+				}
+			}
+		}
 		cmd.SysProcAttr = &syscall.SysProcAttr{
 			Credential: &syscall.Credential{
-				Uid: user.UID,
-				Gid: user.GID,
+				Uid:    u.UID,
+				Gid:    u.GID,
+				Groups: suppGroups,
 			},
 		}
 	}

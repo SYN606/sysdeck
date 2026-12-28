@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowDownAZ,
@@ -8,18 +8,24 @@ import {
   Maximize2,
   Minimize2,
   Minus,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
   RotateCw,
   Search,
   Square,
+  Trash2,
   X,
 } from "lucide-react";
-import CreateServiceModal from "../components/services/CreateServiceModal";
+import ConfirmModal from "../components/ConfirmModal";
+import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
 import ToggleSwitch from "../components/ToggleSwitch";
+import { isEditableTarget } from "../utils/contextMenu";
 import { getCookie, setCookie } from "../utils/cookies";
 import type { UserIdentity } from "../types";
+
+const CreateServiceModal = lazy(() => import("../components/services/CreateServiceModal"));
 
 interface ServiceItem {
   name: string;
@@ -28,6 +34,7 @@ interface ServiceItem {
   sub_state: string;
   enabled: string;
   autostart: boolean;
+  is_custom?: boolean;
   description: string;
 }
 
@@ -55,10 +62,19 @@ export default function ServicesPage({ currentUser }: ServicesPageProps) {
   const [error, setError] = useState("");
   const [tab, setTab] = useState<FilterTab>("all");
   const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
   const [sortKey, setSortKey] = useState<SortKey>("name");
   const [sortAsc, setSortAsc] = useState(true);
   const [busyUnit, setBusyUnit] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+  const [editingService, setEditingService] = useState<ServiceItem | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [menuState, setMenuState] = useState<{
+    x: number;
+    y: number;
+    svc: ServiceItem | null;
+  } | null>(null);
 
   // Interactive right-side details / logs panel
   const [selectedService, setSelectedService] = useState<ServiceItem | null>(null);
@@ -213,6 +229,28 @@ export default function ServicesPage({ currentUser }: ServicesPageProps) {
     }
   };
 
+  const executeDeleteService = async () => {
+    if (!confirmDelete) return;
+    setDeleting(true);
+    setError("");
+    try {
+      const res = await fetch(`/api/services?name=${encodeURIComponent(confirmDelete)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        setError((await res.text()) || "Failed to delete service");
+        return;
+      }
+      if (selectedService?.name === confirmDelete) {
+        setSelectedService(null);
+      }
+      setConfirmDelete(null);
+      await loadServices();
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) setSortAsc((v) => !v);
     else {
@@ -238,7 +276,7 @@ export default function ServicesPage({ currentUser }: ServicesPageProps) {
   }, [services]);
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = deferredSearch.trim().toLowerCase();
     const list = services.filter((s) => {
       if (tab === "running" && s.active_state !== "active") return false;
       if (tab === "stopped" && (s.active_state === "active" || s.active_state === "failed")) return false;
@@ -271,7 +309,7 @@ export default function ServicesPage({ currentUser }: ServicesPageProps) {
     });
 
     return list;
-  }, [services, tab, search, sortKey, sortAsc]);
+  }, [services, tab, deferredSearch, sortKey, sortAsc]);
 
   const filteredLogText = useMemo(() => {
     const raw = serviceLogs?.logs ?? "";
@@ -318,8 +356,66 @@ export default function ServicesPage({ currentUser }: ServicesPageProps) {
 
   const SortIcon = sortAsc ? ArrowUpAZ : ArrowDownAZ;
 
+  const contextItems = useMemo<ContextMenuItem[]>(() => {
+    if (!menuState) return [];
+    const svc = menuState.svc;
+    if (!svc) {
+      const items: ContextMenuItem[] = [];
+      if (currentUser.is_admin) {
+        items.push({ label: "New Service", icon: Plus, onClick: () => setShowCreate(true) });
+      }
+      items.push({ label: "Refresh Services", icon: RefreshCw, onClick: loadServices });
+      return items;
+    }
+
+    const isRunning = svc.active_state === "active";
+    const items: ContextMenuItem[] = [
+      { label: "View Status & Logs", icon: Cog, onClick: () => openServiceDetails(svc) },
+    ];
+    if (currentUser.is_admin) {
+      if (!isRunning) {
+        items.push({ label: "Start Service", icon: Play, onClick: () => runAction(svc.name, "start") });
+      } else {
+        items.push(
+          { label: "Restart Service", icon: RotateCw, onClick: () => runAction(svc.name, "restart") },
+          { label: "Reload Service", icon: RefreshCw, onClick: () => runAction(svc.name, "reload") },
+          { label: "Stop Service", icon: Square, onClick: () => runAction(svc.name, "stop"), danger: true }
+        );
+      }
+      if (svc.enabled === "enabled" || svc.enabled === "disabled" || svc.enabled === "enabled-runtime") {
+        items.push({
+          label: svc.autostart ? "Disable Autostart" : "Enable Autostart",
+          icon: Cog,
+          onClick: () => runAction(svc.name, svc.autostart ? "disable" : "enable"),
+          dividerBefore: true,
+        });
+      }
+      if (svc.is_custom) {
+        items.push(
+          { label: "Edit Service", icon: Pencil, onClick: () => setEditingService(svc), dividerBefore: true },
+          { label: "Delete Service", icon: Trash2, onClick: () => setConfirmDelete(svc.name), danger: true }
+        );
+      }
+    }
+    items.push({
+      label: "Copy Unit Name",
+      icon: Copy,
+      onClick: () => navigator.clipboard?.writeText(svc.name),
+      dividerBefore: true,
+    });
+    return items;
+  }, [menuState, currentUser.is_admin, loadServices, openServiceDetails]);
+
   return (
-    <div className="liquid-glass flex h-[calc(100vh-6.25rem)] flex-col overflow-hidden rounded-2xl">
+    <div
+      className="liquid-glass flex h-[calc(100vh-6.25rem)] flex-col overflow-hidden rounded-2xl"
+      onContextMenu={(e) => {
+        if (isEditableTarget(e.target)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setMenuState({ x: e.clientX, y: e.clientY, svc: null });
+      }}
+    >
       {/* Top Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-white/[0.03] px-4 py-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -459,6 +555,11 @@ export default function ServicesPage({ currentUser }: ServicesPageProps) {
                     <tr
                       key={svc.name}
                       onClick={() => openServiceDetails(svc)}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setMenuState({ x: e.clientX, y: e.clientY, svc });
+                      }}
                       className={`cursor-pointer border-b border-white/[0.05] transition hover:bg-white/[0.07] ${
                         isSelected ? "bg-white/[0.11]" : ""
                       }`}
@@ -737,6 +838,26 @@ export default function ServicesPage({ currentUser }: ServicesPageProps) {
                       {selectedService.autostart ? "Disable Autostart" : "Enable Autostart"}
                     </button>
                   )}
+                  {selectedService.is_custom && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setEditingService(selectedService)}
+                        className="flex items-center gap-1 rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1 text-xs text-zinc-200 hover:bg-white/15"
+                      >
+                        <Pencil className="h-3 w-3" />
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDelete(selectedService.name)}
+                        className="flex items-center gap-1 rounded-lg border border-red-400/30 bg-red-500/15 px-2.5 py-1 text-xs text-red-200 hover:bg-red-500/25"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        Delete
+                      </button>
+                    </>
+                  )}
                 </div>
               ) : (
                 <span className="text-xs text-zinc-500">Upgrade to sudo to control service</span>
@@ -803,14 +924,42 @@ export default function ServicesPage({ currentUser }: ServicesPageProps) {
         )}
       </div>
 
-      {showCreate && (
-        <CreateServiceModal
-          onCreated={async (unitName) => {
-            const list = await loadServices();
-            const created = list.find((s) => s.name === unitName);
-            if (created) openServiceDetails(created);
-          }}
-          onClose={() => setShowCreate(false)}
+      {(showCreate || editingService) && (
+        <Suspense fallback={null}>
+          <CreateServiceModal
+            existingServices={services.map((s) => s.name)}
+            editUnitName={editingService?.name}
+            editAutostart={editingService?.autostart ?? true}
+            onSaved={async (unitName) => {
+              const list = await loadServices();
+              const saved = list.find((s) => s.name === unitName);
+              if (saved) openServiceDetails(saved);
+            }}
+            onClose={() => {
+              setShowCreate(false);
+              setEditingService(null);
+            }}
+          />
+        </Suspense>
+      )}
+
+      {confirmDelete && (
+        <ConfirmModal
+          title={`Delete "${confirmDelete}"?`}
+          message="This will stop, disable, and remove the custom service unit from /etc/systemd/system."
+          confirmLabel="Delete"
+          loading={deleting}
+          onConfirm={executeDeleteService}
+          onClose={() => setConfirmDelete(null)}
+        />
+      )}
+
+      {menuState && (
+        <ContextMenu
+          x={menuState.x}
+          y={menuState.y}
+          items={contextItems}
+          onClose={() => setMenuState(null)}
         />
       )}
     </div>

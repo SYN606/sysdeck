@@ -9,7 +9,9 @@ import {
   Wifi,
 } from "lucide-react";
 import CommandBox from "../components/CommandBox";
+import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
 import Modal from "../components/Modal";
+import { isEditableTarget } from "../utils/contextMenu";
 import type { UserIdentity } from "../types";
 
 interface NetworkDevice {
@@ -56,6 +58,7 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
   const [status, setStatus] = useState<NetworkStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [applyingNetplan, setApplyingNetplan] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [error, setError] = useState("");
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
 
@@ -127,18 +130,22 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
   const openEditConnection = async (name: string) => {
     setConnError("");
     setEditingConn(name);
-    const res = await fetch(`/api/network/connection?name=${encodeURIComponent(name)}`);
-    if (!res.ok) {
-      setConnError(await res.text());
-      return;
+    try {
+      const res = await fetch(`/api/network/connection?name=${encodeURIComponent(name)}`);
+      if (!res.ok) {
+        setConnError(await res.text());
+        return;
+      }
+      const d = await res.json();
+      setConnMethod(d.method === "manual" ? "manual" : "auto");
+      setConnAddresses(d.addresses ?? "");
+      setConnGateway(d.gateway ?? "");
+      setConnDNS(d.dns ?? "");
+      setConnAutoconnect(Boolean(d.autoconnect));
+      setConnApplyNow(true);
+    } catch (err) {
+      setConnError(err instanceof Error ? err.message : "Failed to load connection details");
     }
-    const d = await res.json();
-    setConnMethod(d.method === "manual" ? "manual" : "auto");
-    setConnAddresses(d.addresses ?? "");
-    setConnGateway(d.gateway ?? "");
-    setConnDNS(d.dns ?? "");
-    setConnAutoconnect(Boolean(d.autoconnect));
-    setConnApplyNow(true);
   };
 
   const handleSaveConnection = async (e: React.FormEvent) => {
@@ -248,8 +255,29 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
   const connections = status?.connections ?? [];
   const wifi = status?.wifi ?? [];
 
+  const menuItems: ContextMenuItem[] = [
+    { label: "Refresh Network", icon: RefreshCw, onClick: loadStatus },
+    ...(status?.is_ubuntu && status?.netplan_needs_nm && currentUser.is_admin
+      ? [
+          {
+            label: "Fix Netplan (Use NetworkManager)",
+            icon: Globe,
+            onClick: handleApplyNetplanNM,
+          },
+        ]
+      : []),
+  ];
+
   return (
-    <div className="space-y-4">
+    <div
+      className="space-y-4"
+      onContextMenu={(e) => {
+        if (isEditableTarget(e.target)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setMenu({ x: e.clientX, y: e.clientY });
+      }}
+    >
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2 text-xs text-zinc-400">
           <Network className="h-4 w-4 text-brand" />
@@ -593,6 +621,15 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
             </div>
           </form>
         </Modal>
+      )}
+
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={menuItems}
+          onClose={() => setMenu(null)}
+        />
       )}
     </div>
   );

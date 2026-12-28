@@ -2,12 +2,15 @@ package pty
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/gorilla/websocket"
 	"github.com/user/sysdeck/internal/auth"
@@ -77,7 +80,8 @@ func HandleWebSocket(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if err != nil {
-				if err != io.EOF {
+				// On Linux PTYs, EIO (input/output error) on /dev/ptmx is normal EOF when the shell exits.
+				if !errors.Is(err, io.EOF) && !errors.Is(err, syscall.EIO) && !errors.Is(err, os.ErrClosed) {
 					log.Printf("pty read error for %s: %v", user.Username, err)
 				}
 				return

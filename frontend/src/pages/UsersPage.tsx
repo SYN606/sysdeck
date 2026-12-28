@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Copy,
+  Pencil,
   Plus,
+  RefreshCw,
   Search,
   Shield,
   Trash2,
@@ -9,11 +12,13 @@ import {
   X,
 } from "lucide-react";
 import ConfirmModal from "../components/ConfirmModal";
+import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
 import Modal from "../components/Modal";
 import ToggleSwitch from "../components/ToggleSwitch";
 import CreateUserModal from "../components/users/CreateUserModal";
 import PrimaryGroupPicker from "../components/users/PrimaryGroupPicker";
 import UserEditBar from "../components/users/UserEditBar";
+import { isEditableTarget } from "../utils/contextMenu";
 import type { SystemGroup, SystemUser, UserIdentity } from "../types";
 
 interface UsersPageProps {
@@ -59,6 +64,12 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
     name: string;
   } | null>(null);
   const [removeHomeOnDelete, setRemoveHomeOnDelete] = useState(false);
+  const [menuState, setMenuState] = useState<{
+    x: number;
+    y: number;
+    user?: SystemUser;
+    group?: SystemGroup;
+  } | null>(null);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -213,8 +224,79 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
     [groups]
   );
 
+  const contextItems = useMemo<ContextMenuItem[]>(() => {
+    if (!menuState) return [];
+    if (menuState.user) {
+      const u = menuState.user;
+      const items: ContextMenuItem[] = [];
+      if (currentUser.is_admin) {
+        items.push({ label: "Edit User", icon: Pencil, onClick: () => openEditUser(u) });
+      }
+      items.push({
+        label: "Copy Username",
+        icon: Copy,
+        onClick: () => navigator.clipboard?.writeText(u.username),
+      });
+      if (currentUser.is_admin && u.uid !== 0 && u.username !== currentUser.username) {
+        items.push({
+          label: "Delete User",
+          icon: Trash2,
+          onClick: () => handleDeleteUser(u.username),
+          danger: true,
+          dividerBefore: true,
+        });
+      }
+      return items;
+    }
+    if (menuState.group) {
+      const g = menuState.group;
+      const items: ContextMenuItem[] = [
+        {
+          label: "Copy Group Name",
+          icon: Copy,
+          onClick: () => navigator.clipboard?.writeText(g.name),
+        },
+      ];
+      if (currentUser.is_admin && g.name !== "root" && g.name !== "sudo" && g.name !== "wheel") {
+        items.push({
+          label: "Delete Group",
+          icon: Trash2,
+          onClick: () => handleDeleteGroup(g.name),
+          danger: true,
+          dividerBefore: true,
+        });
+      }
+      return items;
+    }
+    const items: ContextMenuItem[] = [];
+    if (currentUser.is_admin) {
+      items.push(
+        tab === "users"
+          ? { label: "Add User", icon: UserPlus, onClick: () => setShowAddUser(true) }
+          : {
+              label: "Add Group",
+              icon: Plus,
+              onClick: () => {
+                setModalError("");
+                setShowAddGroup(true);
+              },
+            }
+      );
+    }
+    items.push({ label: "Refresh", icon: RefreshCw, onClick: loadData });
+    return items;
+  }, [menuState, currentUser.is_admin, currentUser.username, tab, loadData]);
+
   return (
-    <div className="liquid-glass flex h-[calc(100vh-6.25rem)] flex-col overflow-hidden rounded-2xl">
+    <div
+      className="liquid-glass flex h-[calc(100vh-6.25rem)] flex-col overflow-hidden rounded-2xl"
+      onContextMenu={(e) => {
+        if (isEditableTarget(e.target)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setMenuState({ x: e.clientX, y: e.clientY });
+      }}
+    >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-white/[0.03] px-4 py-2.5">
         <div className="flex items-center gap-2">
           <button
@@ -337,6 +419,11 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
                     onClick={() => {
                       if (currentUser.is_admin) openEditUser(u);
                     }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setMenuState({ x: e.clientX, y: e.clientY, user: u });
+                    }}
                     className={`border-b border-white/[0.05] transition ${
                       currentUser.is_admin
                         ? "cursor-pointer hover:bg-white/[0.07]"
@@ -414,6 +501,11 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
               {filteredGroups.map((g) => (
                 <tr
                   key={`${g.name}-${g.gid}`}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    setMenuState({ x: e.clientX, y: e.clientY, group: g });
+                  }}
                   className="border-b border-white/[0.05] hover:bg-white/[0.05]"
                 >
                   <td className="px-3.5 py-2.5 font-medium text-white">{g.name}</td>
@@ -586,6 +678,15 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
           }
           onConfirm={executeConfirmedDelete}
           onClose={() => setConfirmTarget(null)}
+        />
+      )}
+
+      {menuState && (
+        <ContextMenu
+          x={menuState.x}
+          y={menuState.y}
+          items={contextItems}
+          onClose={() => setMenuState(null)}
         />
       )}
     </div>

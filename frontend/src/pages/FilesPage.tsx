@@ -194,16 +194,20 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
       return;
     }
     setError("");
-    const res = await fetch(`/api/files/read?path=${encodeURIComponent(entry.path)}`);
-    if (!res.ok) {
-      setError(await res.text());
-      return;
+    try {
+      const res = await fetch(`/api/files/read?path=${encodeURIComponent(entry.path)}`);
+      if (!res.ok) {
+        setError(await res.text());
+        return;
+      }
+      const data = await res.json();
+      setEditorPath(data.path);
+      setEditorContent(data.content);
+      setSavedContent(data.content);
+      setSaveNotice("");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to open file");
     }
-    const data = await res.json();
-    setEditorPath(data.path);
-    setEditorContent(data.content);
-    setSavedContent(data.content);
-    setSaveNotice("");
   };
 
   const handleSave = useCallback(async () => {
@@ -244,13 +248,17 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
     const name = window.prompt("New folder name:");
     if (!name?.trim()) return;
     const target = `${path.replace(/\/+$/, "")}/${name.trim()}`;
-    const res = await fetch("/api/files/mkdir", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path: target }),
-    });
-    if (res.ok) loadDir(path);
-    else setError(await res.text());
+    try {
+      const res = await fetch("/api/files/mkdir", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: target }),
+      });
+      if (res.ok) loadDir(path);
+      else setError(await res.text());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to create folder");
+    }
   };
 
   const handleNewFile = () => {
@@ -267,13 +275,17 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
     const newName = window.prompt("Rename to:", entry.name);
     if (!newName?.trim() || newName === entry.name) return;
     const to = `${path.replace(/\/+$/, "")}/${newName.trim()}`;
-    const res = await fetch("/api/files/rename", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ from: entry.path, to }),
-    });
-    if (res.ok) loadDir(path);
-    else setError(await res.text());
+    try {
+      const res = await fetch("/api/files/rename", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ from: entry.path, to }),
+      });
+      if (res.ok) loadDir(path);
+      else setError(await res.text());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to rename item");
+    }
   };
 
   const handleDelete = (entry: FileEntry) => {
@@ -340,48 +352,60 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
     const name = window.prompt("Archive name (.zip):", defaultName);
     if (!name?.trim()) return;
     const output = `${path.replace(/\/+$/, "")}/${name.trim()}`;
-    const res = await fetch("/api/files/compress", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ paths, output }),
-    });
-    if (res.ok) loadDir(path);
-    else setError(await res.text());
+    try {
+      const res = await fetch("/api/files/compress", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paths, output }),
+      });
+      if (res.ok) loadDir(path);
+      else setError(await res.text());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to compress files");
+    }
   };
 
   const handleExtract = async (entry: FileEntry) => {
     const dest = window.prompt("Extract to folder:", path);
     if (!dest?.trim()) return;
-    const res = await fetch("/api/files/extract", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ path: entry.path, dest: dest.trim() }),
-    });
-    if (res.ok) loadDir(path);
-    else setError(await res.text());
+    try {
+      const res = await fetch("/api/files/extract", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: entry.path, dest: dest.trim() }),
+      });
+      if (res.ok) loadDir(path);
+      else setError(await res.text());
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to extract archive");
+    }
   };
 
   const handleBatchDownloadZip = async () => {
     const paths = Array.from(selected);
     if (paths.length === 0) return;
-    const res = await fetch("/api/files/zip-download", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ paths }),
-    });
-    if (!res.ok) {
-      setError(await res.text());
-      return;
+    try {
+      const res = await fetch("/api/files/zip-download", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ paths }),
+      });
+      if (!res.ok) {
+        setError(await res.text());
+        return;
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "sysdeck-selection.zip";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to download archive");
     }
-    const blob = await res.blob();
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "sysdeck-selection.zip";
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
   };
 
   const handleBatchDelete = () => {

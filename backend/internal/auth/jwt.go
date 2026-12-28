@@ -33,13 +33,26 @@ type Claims struct {
 type TokenRevoker struct {
 	mu      sync.RWMutex
 	revoked map[string]time.Time
+	stopCh  chan struct{}
+	once    sync.Once
 }
 
 // NewTokenRevoker creates an in-memory revocation store with periodic expiry cleanup.
 func NewTokenRevoker() *TokenRevoker {
-	tr := &TokenRevoker{revoked: make(map[string]time.Time)}
+	tr := &TokenRevoker{
+		revoked: make(map[string]time.Time),
+		stopCh:  make(chan struct{}),
+	}
 	go tr.cleanupLoop()
 	return tr
+}
+
+// Close stops the background cleanup goroutine.
+func (tr *TokenRevoker) Close() {
+	if tr == nil || tr.stopCh == nil {
+		return
+	}
+	tr.once.Do(func() { close(tr.stopCh) })
 }
 
 // Revoke marks a JWT ID as invalid until expiresAt.
@@ -68,15 +81,20 @@ func (tr *TokenRevoker) IsRevoked(jti string) bool {
 
 func (tr *TokenRevoker) cleanupLoop() {
 	ticker := time.NewTicker(10 * time.Minute)
-	for range ticker.C {
-		now := time.Now()
-		tr.mu.Lock()
-		for jti, exp := range tr.revoked {
-			if now.After(exp) {
-				delete(tr.revoked, jti)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-tr.stopCh:
+			return
+		case now := <-ticker.C:
+			tr.mu.Lock()
+			for jti, exp := range tr.revoked {
+				if now.After(exp) {
+					delete(tr.revoked, jti)
+				}
 			}
+			tr.mu.Unlock()
 		}
-		tr.mu.Unlock()
 	}
 }
 

@@ -1,16 +1,23 @@
 import { useCallback, useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   Activity,
   Clock,
+  Cog,
+  Copy,
   Cpu,
+  FolderOpen,
   HardDrive,
   History,
   LogIn,
   RefreshCw,
   ScrollText,
+  Terminal,
 } from "lucide-react";
 import AreaSparkline from "../components/AreaSparkline";
+import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
 import OsLogo from "../components/OsLogo";
+import { isEditableTarget } from "../utils/contextMenu";
 import type { MetricsSnapshot } from "../types";
 
 const MAX_POINTS = 30;
@@ -25,6 +32,7 @@ function formatUptime(sec: number): string {
 }
 
 export default function OverviewPage() {
+  const navigate = useNavigate();
   const [metrics, setMetrics] = useState<MetricsSnapshot | null>(null);
   const [cpuHistory, setCpuHistory] = useState<number[]>([]);
   const [memHistory, setMemHistory] = useState<number[]>([]);
@@ -32,6 +40,7 @@ export default function OverviewPage() {
   const [logSource, setLogSource] = useState("journald");
   const [loadingLogs, setLoadingLogs] = useState(false);
   const [error, setError] = useState("");
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 
   const loadLogs = useCallback(async () => {
     setLoadingLogs(true);
@@ -52,9 +61,10 @@ export default function OverviewPage() {
   }, []);
 
   useEffect(() => {
+    const controller = new AbortController();
     const loadMetrics = async () => {
       try {
-        const res = await fetch("/api/metrics");
+        const res = await fetch("/api/metrics", { signal: controller.signal });
         if (!res.ok) {
           setError(`Failed to load metrics (${res.status})`);
           return;
@@ -68,15 +78,20 @@ export default function OverviewPage() {
 
         setCpuHistory((prev) => [...prev.slice(-(MAX_POINTS - 1)), d.cpu_percent]);
         setMemHistory((prev) => [...prev.slice(-(MAX_POINTS - 1)), memPct]);
-      } catch {
-        setError("Connection lost while polling system metrics.");
+      } catch (err) {
+        if ((err as Error).name !== "AbortError") {
+          setError("Connection lost while polling system metrics.");
+        }
       }
     };
 
     loadMetrics();
     loadLogs();
     const id = setInterval(loadMetrics, 2000);
-    return () => clearInterval(id);
+    return () => {
+      controller.abort();
+      clearInterval(id);
+    };
   }, [loadLogs]);
 
   if (!metrics) {
@@ -98,8 +113,31 @@ export default function OverviewPage() {
     ? Math.round((metrics.disk_used_gb / metrics.disk_total_gb) * 100)
     : 0;
 
+  const menuItems: ContextMenuItem[] = [
+    { label: "Refresh Logs", icon: RefreshCw, onClick: loadLogs },
+    {
+      label: "Copy Host & OS Info",
+      icon: Copy,
+      onClick: () =>
+        navigator.clipboard?.writeText(
+          `${metrics.hostname} · ${metrics.distribution} · Kernel ${metrics.kernel}`
+        ),
+    },
+    { label: "Open Files", icon: FolderOpen, onClick: () => navigate("/files"), dividerBefore: true },
+    { label: "Open Terminal", icon: Terminal, onClick: () => navigate("/terminal") },
+    { label: "Open Services", icon: Cog, onClick: () => navigate("/services") },
+  ];
+
   return (
-    <div className="flex flex-col gap-4 lg:h-[calc(100vh-6.25rem)]">
+    <div
+      className="flex flex-col gap-4 lg:h-[calc(100vh-6.25rem)]"
+      onContextMenu={(e) => {
+        if (isEditableTarget(e.target)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setMenu({ x: e.clientX, y: e.clientY });
+      }}
+    >
       {error && (
         <div className="shrink-0 rounded-xl border border-red-400/30 bg-red-500/15 px-4 py-2 text-xs text-red-200">
           {error}
@@ -279,6 +317,15 @@ export default function OverviewPage() {
           })}
         </div>
       </section>
+
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={menuItems}
+          onClose={() => setMenu(null)}
+        />
+      )}
     </div>
   );
 }

@@ -41,6 +41,8 @@ type RateLimiter struct {
 	buckets map[string]*bucket
 	rate    float64
 	burst   float64
+	stopCh  chan struct{}
+	once    sync.Once
 }
 
 // NewRateLimiter creates a per-IP token bucket limiter (rate req/sec, burst capacity).
@@ -49,9 +51,18 @@ func NewRateLimiter(rate, burst float64) *RateLimiter {
 		buckets: make(map[string]*bucket),
 		rate:    rate,
 		burst:   burst,
+		stopCh:  make(chan struct{}),
 	}
 	go rl.cleanupLoop()
 	return rl
+}
+
+// Close stops the rate limiter cleanup goroutine.
+func (rl *RateLimiter) Close() {
+	if rl == nil || rl.stopCh == nil {
+		return
+	}
+	rl.once.Do(func() { close(rl.stopCh) })
 }
 
 func (rl *RateLimiter) allow(ip string) bool {
@@ -81,15 +92,21 @@ func (rl *RateLimiter) allow(ip string) bool {
 
 func (rl *RateLimiter) cleanupLoop() {
 	ticker := time.NewTicker(5 * time.Minute)
-	for range ticker.C {
-		cutoff := time.Now().Add(-10 * time.Minute)
-		rl.mu.Lock()
-		for ip, b := range rl.buckets {
-			if b.lastRefill.Before(cutoff) {
-				delete(rl.buckets, ip)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-rl.stopCh:
+			return
+		case now := <-ticker.C:
+			cutoff := now.Add(-10 * time.Minute)
+			rl.mu.Lock()
+			for ip, b := range rl.buckets {
+				if b.lastRefill.Before(cutoff) {
+					delete(rl.buckets, ip)
+				}
 			}
+			rl.mu.Unlock()
 		}
-		rl.mu.Unlock()
 	}
 }
 
@@ -111,6 +128,8 @@ type failRecord struct {
 	lockedUntil time.Time
 }
 
+const maxBruteForceRecords = 10000
+
 // BruteForceGuard tracks failed auth attempts and temporarily locks out abusive IPs/accounts.
 type BruteForceGuard struct {
 	mu          sync.Mutex
@@ -118,6 +137,8 @@ type BruteForceGuard struct {
 	maxAttempts int
 	window      time.Duration
 	lockout     time.Duration
+	stopCh      chan struct{}
+	once        sync.Once
 }
 
 // NewBruteForceGuard creates a lockout tracker (e.g., 5 failures in 5m -> 5m lockout).
@@ -127,9 +148,18 @@ func NewBruteForceGuard(maxAttempts int, window, lockout time.Duration) *BruteFo
 		maxAttempts: maxAttempts,
 		window:      window,
 		lockout:     lockout,
+		stopCh:      make(chan struct{}),
 	}
 	go bf.cleanupLoop()
 	return bf
+}
+
+// Close stops the brute-force cleanup goroutine.
+func (bf *BruteForceGuard) Close() {
+	if bf == nil || bf.stopCh == nil {
+		return
+	}
+	bf.once.Do(func() { close(bf.stopCh) })
 }
 
 // Check returns whether the key is currently locked out and the remaining duration.
@@ -156,6 +186,16 @@ func (bf *BruteForceGuard) RecordFailure(key string) {
 
 	rec, ok := bf.records[key]
 	if !ok || now.Sub(rec.windowStart) > bf.window {
+		if !ok && len(bf.records) >= maxBruteForceRecords {
+			for k, r := range bf.records {
+				if now.Sub(r.windowStart) > bf.window && now.After(r.lockedUntil) {
+					delete(bf.records, k)
+				}
+			}
+			if len(bf.records) >= maxBruteForceRecords {
+				return
+			}
+		}
 		bf.records[key] = &failRecord{
 			count:       1,
 			windowStart: now,
@@ -178,15 +218,20 @@ func (bf *BruteForceGuard) Reset(key string) {
 
 func (bf *BruteForceGuard) cleanupLoop() {
 	ticker := time.NewTicker(10 * time.Minute)
-	for range ticker.C {
-		now := time.Now()
-		bf.mu.Lock()
-		for k, rec := range bf.records {
-			if now.Sub(rec.windowStart) > bf.window && now.After(rec.lockedUntil) {
-				delete(bf.records, k)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-bf.stopCh:
+			return
+		case now := <-ticker.C:
+			bf.mu.Lock()
+			for k, rec := range bf.records {
+				if now.Sub(rec.windowStart) > bf.window && now.After(rec.lockedUntil) {
+					delete(bf.records, k)
+				}
 			}
+			bf.mu.Unlock()
 		}
-		bf.mu.Unlock()
 	}
 }
 

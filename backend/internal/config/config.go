@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"flag"
+	"log"
 	"os"
 	"time"
 )
@@ -34,10 +35,9 @@ func Load() *Config {
 	if secret == "" {
 		buf := make([]byte, 32)
 		if _, err := rand.Read(buf); err != nil {
-			secret = "fallback-ephemeral-dev-secret-change-me"
-		} else {
-			secret = hex.EncodeToString(buf)
+			log.Fatalf("failed to generate random JWT secret: %v", err)
 		}
+		secret = hex.EncodeToString(buf)
 	}
 	cfg.JWTSecret = []byte(secret)
 

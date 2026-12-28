@@ -11,6 +11,7 @@ const OverviewPage = lazy(() => import("./pages/OverviewPage"));
 const FilesPage = lazy(() => import("./pages/FilesPage"));
 const TerminalPage = lazy(() => import("./pages/TerminalPage"));
 const ServicesPage = lazy(() => import("./pages/ServicesPage"));
+const LogsPage = lazy(() => import("./pages/LogsPage"));
 const NetworkPage = lazy(() => import("./pages/NetworkPage"));
 const FirewallPage = lazy(() => import("./pages/FirewallPage"));
 const UsersPage = lazy(() => import("./pages/UsersPage"));
@@ -118,6 +119,14 @@ export default function App() {
                 <ServicesPage currentUser={user} />
               </Suspense>
             ) : null
+          }
+        />
+        <Route
+          path="logs"
+          element={
+            <Suspense fallback={<PageFallback />}>
+              <LogsPage />
+            </Suspense>
           }
         />
         <Route

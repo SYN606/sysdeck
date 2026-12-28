@@ -13,6 +13,7 @@ import {
   Users,
 } from "lucide-react";
 import OsLogo from "../components/OsLogo";
+import { isEditableTarget } from "../utils/contextMenu";
 import type { UserIdentity } from "../types";
 
 interface LoginPageProps {
@@ -91,7 +92,12 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
   ];
 
   return (
-    <div className="relative flex min-h-screen w-full flex-col justify-between overflow-hidden bg-[#050507] p-6 sm:p-10 lg:px-14 lg:py-10">
+    <div
+      onContextMenu={(e) => {
+        if (!isEditableTarget(e.target)) e.preventDefault();
+      }}
+      className="relative flex min-h-screen w-full flex-col justify-between overflow-hidden bg-[#050507] p-6 sm:p-10 lg:px-14 lg:py-10"
+    >
       {/* Ambient light orbs that refract through the liquid glass */}
       <div className="pointer-events-none absolute -top-28 -left-28 h-[560px] w-[560px] rounded-full bg-brand/20 blur-[150px]" />
       <div className="pointer-events-none absolute top-1/3 right-1/4 h-[440px] w-[440px] rounded-full bg-brand-secondary/10 blur-[150px]" />

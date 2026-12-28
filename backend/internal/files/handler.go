@@ -43,10 +43,27 @@ func isWithinHome(u auth.UserIdentity, targetPath string) bool {
 	return clean == home || strings.HasPrefix(clean, home+string(filepath.Separator))
 }
 
+// resolvePath resolves symlinks through the deepest existing ancestor so non-existent targets cannot escape via symlinked parents.
 func resolvePath(targetPath string) string {
 	clean := filepath.Clean(targetPath)
 	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
 		return resolved
+	}
+	var tail []string
+	cur := clean
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			break
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			for i := len(tail) - 1; i >= 0; i-- {
+				resolved = filepath.Join(resolved, tail[i])
+			}
+			return resolved
+		}
 	}
 	return clean
 }

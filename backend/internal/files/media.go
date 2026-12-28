@@ -29,30 +29,34 @@ type hlsSession struct {
 var (
 	hlsMu       sync.Mutex
 	hlsSessions = make(map[string]*hlsSession)
+	hlsOnce     sync.Once
 	hlsIDRe     = regexp.MustCompile(`^[a-f0-9]{16,32}$`)
 	hlsSegRe    = regexp.MustCompile(`^seg_[0-9]{4}\.ts$`)
 )
 
-func init() {
-	go func() {
-		ticker := time.NewTicker(30 * time.Second)
-		for range ticker.C {
-			now := time.Now()
-			var expired []*hlsSession
-			hlsMu.Lock()
-			for id, s := range hlsSessions {
-				if now.Sub(s.lastAccess) > 2*time.Minute {
-					expired = append(expired, s)
-					delete(hlsSessions, id)
+func startHLSReaper() {
+	hlsOnce.Do(func() {
+		go func() {
+			ticker := time.NewTicker(30 * time.Second)
+			defer ticker.Stop()
+			for range ticker.C {
+				now := time.Now()
+				var expired []*hlsSession
+				hlsMu.Lock()
+				for id, s := range hlsSessions {
+					if now.Sub(s.lastAccess) > 2*time.Minute {
+						expired = append(expired, s)
+						delete(hlsSessions, id)
+					}
+				}
+				hlsMu.Unlock()
+				for _, s := range expired {
+					s.cancel()
+					_ = os.RemoveAll(s.dir)
 				}
 			}
-			hlsMu.Unlock()
-			for _, s := range expired {
-				s.cancel()
-				_ = os.RemoveAll(s.dir)
-			}
-		}
-	}()
+		}()
+	})
 }
 
 func detectMediaCapabilities(ctx context.Context) (bool, string) {
@@ -134,7 +138,15 @@ func HandleMediaHLSStart(w http.ResponseWriter, r *http.Request) {
 
 	args := buildFFmpegHLSArgs(cleanPath, dir, req.Quality, hw)
 	ctx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(ctx, "ffmpeg", args...)
+
+	var cmd *exec.Cmd
+	if _, niceErr := exec.LookPath("nice"); niceErr == nil {
+		niceArgs := append([]string{"-n", "10", "ffmpeg"}, args...)
+		cmd = exec.CommandContext(ctx, "nice", niceArgs...)
+	} else {
+		cmd = exec.CommandContext(ctx, "ffmpeg", args...)
+	}
+
 	if err := cmd.Start(); err != nil {
 		cancel()
 		_ = os.RemoveAll(dir)
@@ -153,9 +165,23 @@ func HandleMediaHLSStart(w http.ResponseWriter, r *http.Request) {
 		cancel:     cancel,
 		lastAccess: time.Now(),
 	}
+
+	startHLSReaper()
+	// Ensure at most one active HLS transcoder runs per user to prevent CPU/memory spikes.
+	var prevSessions []*hlsSession
 	hlsMu.Lock()
+	for prevID, existing := range hlsSessions {
+		if existing.owner == user.Username {
+			prevSessions = append(prevSessions, existing)
+			delete(hlsSessions, prevID)
+		}
+	}
 	hlsSessions[id] = sess
 	hlsMu.Unlock()
+	for _, old := range prevSessions {
+		old.cancel()
+		_ = os.RemoveAll(old.dir)
+	}
 
 	playlistPath := filepath.Join(dir, "index.m3u8")
 	deadline := time.Now().Add(8 * time.Second)
@@ -214,12 +240,13 @@ func buildFFmpegHLSArgs(inputPath, outDir, quality, hw string) []string {
 				"-c:v", "h264_qsv", "-b:v", videoBitrate,
 			)
 		default:
-			// Cap software encoding threads to avoid saturating all host CPU cores.
+			// Cap threads, disable heavy B-frame lookahead, and bound mux queue for stable low CPU/RAM.
 			args = append(args,
 				"-threads", "2",
 				"-i", inputPath,
 				"-vf", "scale=-2:'min(ih,"+itoa(maxHeight)+")'",
-				"-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-maxrate", videoBitrate, "-bufsize", "5000k",
+				"-c:v", "libx264", "-preset", "superfast", "-tune", "zerolatency", "-crf", "24",
+				"-maxrate", videoBitrate, "-bufsize", "3000k", "-max_muxing_queue_size", "512",
 			)
 		}
 		args = append(args, "-c:a", "aac", "-b:a", "160k", "-ac", "2")

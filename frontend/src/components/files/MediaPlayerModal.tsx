@@ -126,10 +126,12 @@ export default function MediaPlayerModal({
 
         if (Hls.isSupported()) {
           hls = new Hls({
+            enableWorker: true,
             lowLatencyMode: false,
-            maxBufferLength: 20,
-            maxMaxBufferLength: 40,
-            backBufferLength: 15,
+            maxBufferLength: 12,
+            maxMaxBufferLength: 24,
+            maxBufferSize: 20 * 1000 * 1000,
+            backBufferLength: 10,
           });
           hls.loadSource(data.playlist);
           hls.attachMedia(el);
@@ -186,6 +188,13 @@ export default function MediaPlayerModal({
 
     let ctx: AudioContext | null = null;
     let raf = 0;
+    const stopLoop = () => {
+      if (raf) {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      }
+    };
+
     try {
       ctx = new AudioContext();
       const src = ctx.createMediaElementSource(el);
@@ -198,6 +207,10 @@ export default function MediaPlayerModal({
       const g = canvas.getContext("2d");
 
       const draw = () => {
+        if (el.paused || el.ended) {
+          raf = 0;
+          return;
+        }
         raf = requestAnimationFrame(draw);
         if (!g) return;
         analyser.getByteFrequencyData(data);
@@ -209,13 +222,29 @@ export default function MediaPlayerModal({
           g.fillRect(i * barW + 1, canvas.height - h, Math.max(2, barW - 3), h);
         }
       };
-      draw();
+
+      const onPlay = () => {
+        if (ctx && ctx.state === "suspended") ctx.resume().catch(() => {});
+        if (!raf) draw();
+      };
+      el.addEventListener("play", onPlay);
+      el.addEventListener("pause", stopLoop);
+      el.addEventListener("ended", stopLoop);
+      if (!el.paused) draw();
+
+      return () => {
+        el.removeEventListener("play", onPlay);
+        el.removeEventListener("pause", stopLoop);
+        el.removeEventListener("ended", stopLoop);
+        stopLoop();
+        if (ctx) ctx.close().catch(() => {});
+      };
     } catch {
       // Fallback gracefully if AudioContext is blocked or unsupported
     }
 
     return () => {
-      cancelAnimationFrame(raf);
+      stopLoop();
       if (ctx) ctx.close().catch(() => {});
     };
   }, [kind, mode, entry.path]);
