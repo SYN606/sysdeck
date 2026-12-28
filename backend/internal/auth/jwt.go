@@ -1,8 +1,11 @@
 package auth
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -26,12 +29,76 @@ type Claims struct {
 	jwt.RegisteredClaims
 }
 
-// IssueToken creates a signed HS256 JWT for the authenticated user.
+// TokenRevoker tracks revoked JWT IDs (jti) until they naturally expire.
+type TokenRevoker struct {
+	mu      sync.RWMutex
+	revoked map[string]time.Time
+}
+
+// NewTokenRevoker creates an in-memory revocation store with periodic expiry cleanup.
+func NewTokenRevoker() *TokenRevoker {
+	tr := &TokenRevoker{revoked: make(map[string]time.Time)}
+	go tr.cleanupLoop()
+	return tr
+}
+
+// Revoke marks a JWT ID as invalid until expiresAt.
+func (tr *TokenRevoker) Revoke(jti string, expiresAt time.Time) {
+	if tr == nil || jti == "" {
+		return
+	}
+	tr.mu.Lock()
+	tr.revoked[jti] = expiresAt
+	tr.mu.Unlock()
+}
+
+// IsRevoked reports whether the given JWT ID has been revoked.
+func (tr *TokenRevoker) IsRevoked(jti string) bool {
+	if tr == nil || jti == "" {
+		return false
+	}
+	tr.mu.RLock()
+	exp, found := tr.revoked[jti]
+	tr.mu.RUnlock()
+	if !found {
+		return false
+	}
+	return time.Now().Before(exp)
+}
+
+func (tr *TokenRevoker) cleanupLoop() {
+	ticker := time.NewTicker(10 * time.Minute)
+	for range ticker.C {
+		now := time.Now()
+		tr.mu.Lock()
+		for jti, exp := range tr.revoked {
+			if now.After(exp) {
+				delete(tr.revoked, jti)
+			}
+		}
+		tr.mu.Unlock()
+	}
+}
+
+func generateJTI() (string, error) {
+	buf := make([]byte, 16)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
+}
+
+// IssueToken creates a signed HS256 JWT with a unique jti for the authenticated user.
 func IssueToken(user UserIdentity, secret []byte, ttl time.Duration) (string, error) {
+	jti, err := generateJTI()
+	if err != nil {
+		return "", err
+	}
 	now := time.Now()
 	claims := Claims{
 		UserIdentity: user,
 		RegisteredClaims: jwt.RegisteredClaims{
+			ID:        jti,
 			Subject:   user.Username,
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),

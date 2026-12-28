@@ -13,6 +13,7 @@ import (
 	"github.com/user/sysdeck/internal/config"
 	"github.com/user/sysdeck/internal/files"
 	"github.com/user/sysdeck/internal/firewall"
+	"github.com/user/sysdeck/internal/httputil"
 	"github.com/user/sysdeck/internal/metrics"
 	"github.com/user/sysdeck/internal/network"
 	"github.com/user/sysdeck/internal/pty"
@@ -32,7 +33,8 @@ type elevateRequest struct {
 // NewRouter wires public, authenticated, and static UI routes with security middleware.
 func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 	mux := http.NewServeMux()
-	requireAuth := auth.Middleware(cfg.JWTSecret)
+	revoker := auth.NewTokenRevoker()
+	requireAuth := auth.Middleware(cfg.JWTSecret, revoker)
 	rateLimiter := security.NewRateLimiter(25, 60)
 	bruteForce := security.NewBruteForceGuard(5, 5*time.Minute, 5*time.Minute)
 
@@ -86,11 +88,15 @@ func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 		}
 
 		auth.SetSessionCookie(w, token, cfg.SessionTTL, cfg.CookieSecure)
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(user)
+		httputil.WriteJSON(w, http.StatusOK, user)
 	})
 
 	mux.HandleFunc("POST /api/auth/logout", func(w http.ResponseWriter, r *http.Request) {
+		if cookie, err := r.Cookie(auth.SessionCookieName); err == nil && cookie.Value != "" {
+			if claims, err := auth.VerifyToken(cookie.Value, cfg.JWTSecret); err == nil && claims.ExpiresAt != nil {
+				revoker.Revoke(claims.ID, claims.ExpiresAt.Time)
+			}
+		}
 		auth.ClearSessionCookie(w, cfg.CookieSecure)
 		w.WriteHeader(http.StatusNoContent)
 	})
@@ -98,12 +104,12 @@ func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 	// Protected API routes
 	mux.Handle("GET /api/auth/me", requireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, _ := auth.UserFromContext(r.Context())
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(user)
+		httputil.WriteJSON(w, http.StatusOK, user)
 	})))
 
 	mux.Handle("POST /api/auth/elevate", requireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, _ := auth.UserFromContext(r.Context())
+		oldClaims, hasOld := auth.ClaimsFromContext(r.Context())
 		ip := security.ClientIP(r)
 		elevateKey := "elevate:" + ip + ":" + user.Username
 		if locked, rem := bruteForce.Check(elevateKey); locked {
@@ -112,7 +118,7 @@ func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 		}
 
 		var req elevateRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := httputil.DecodeJSON(r, &req); err != nil {
 			http.Error(w, "invalid request body", http.StatusBadRequest)
 			return
 		}
@@ -122,6 +128,9 @@ func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 			return
 		}
 		bruteForce.Reset(elevateKey)
+		if hasOld && oldClaims.ExpiresAt != nil {
+			revoker.Revoke(oldClaims.ID, oldClaims.ExpiresAt.Time)
+		}
 		user.IsAdmin = true
 		token, err := auth.IssueToken(user, cfg.JWTSecret, cfg.SessionTTL)
 		if err != nil {
@@ -129,12 +138,14 @@ func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 			return
 		}
 		auth.SetSessionCookie(w, token, cfg.SessionTTL, cfg.CookieSecure)
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(user)
+		httputil.WriteJSON(w, http.StatusOK, user)
 	})))
 
 	mux.Handle("POST /api/auth/drop-admin", requireAuth(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		user, _ := auth.UserFromContext(r.Context())
+		if oldClaims, ok := auth.ClaimsFromContext(r.Context()); ok && oldClaims.ExpiresAt != nil {
+			revoker.Revoke(oldClaims.ID, oldClaims.ExpiresAt.Time)
+		}
 		user.IsAdmin = false
 		token, err := auth.IssueToken(user, cfg.JWTSecret, cfg.SessionTTL)
 		if err != nil {
@@ -142,8 +153,7 @@ func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 			return
 		}
 		auth.SetSessionCookie(w, token, cfg.SessionTTL, cfg.CookieSecure)
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(user)
+		httputil.WriteJSON(w, http.StatusOK, user)
 	})))
 
 	mux.Handle("GET /api/metrics", requireAuth(http.HandlerFunc(metrics.HandleSnapshot)))
@@ -158,11 +168,21 @@ func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 	mux.Handle("POST /api/network/device/disconnect", requireAuth(network.HandleDeviceAction("disconnect")))
 	mux.Handle("GET /api/firewall/status", requireAuth(http.HandlerFunc(firewall.HandleStatus)))
 	mux.Handle("POST /api/firewall/start", requireAuth(http.HandlerFunc(firewall.HandleStartService)))
+	mux.Handle("POST /api/firewall/zone", requireAuth(http.HandlerFunc(firewall.HandleSetZone)))
+	mux.Handle("POST /api/firewall/zone/create", requireAuth(http.HandlerFunc(firewall.HandleCreateZone)))
+	mux.Handle("DELETE /api/firewall/zone", requireAuth(http.HandlerFunc(firewall.HandleDeleteZone)))
+	mux.Handle("POST /api/firewall/zone/target", requireAuth(http.HandlerFunc(firewall.HandleSetTarget)))
+	mux.Handle("POST /api/firewall/zone/masquerade", requireAuth(http.HandlerFunc(firewall.HandleSetMasquerade)))
+	mux.Handle("POST /api/firewall/interface/add", requireAuth(firewall.HandleInterfaceAction(true)))
+	mux.Handle("POST /api/firewall/interface/remove", requireAuth(firewall.HandleInterfaceAction(false)))
 	mux.Handle("POST /api/firewall/port/add", requireAuth(firewall.HandlePortAction(true)))
 	mux.Handle("POST /api/firewall/port/remove", requireAuth(firewall.HandlePortAction(false)))
 	mux.Handle("POST /api/firewall/service/add", requireAuth(firewall.HandleServiceAction(true)))
 	mux.Handle("POST /api/firewall/service/remove", requireAuth(firewall.HandleServiceAction(false)))
-	mux.Handle("POST /api/firewall/zone", requireAuth(http.HandlerFunc(firewall.HandleSetZone)))
+	mux.Handle("POST /api/firewall/protocol/add", requireAuth(firewall.HandleProtocolAction(true)))
+	mux.Handle("POST /api/firewall/protocol/remove", requireAuth(firewall.HandleProtocolAction(false)))
+	mux.Handle("POST /api/firewall/forward/add", requireAuth(http.HandlerFunc(firewall.HandleForwardPortAdd)))
+	mux.Handle("POST /api/firewall/forward/remove", requireAuth(http.HandlerFunc(firewall.HandleForwardPortRemove)))
 	mux.Handle("GET /api/system/users-groups", requireAuth(http.HandlerFunc(users.HandleList)))
 	mux.Handle("POST /api/system/users", requireAuth(http.HandlerFunc(users.HandleCreateUser)))
 	mux.Handle("PUT /api/system/users", requireAuth(http.HandlerFunc(users.HandleUpdateUser)))

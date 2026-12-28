@@ -2,17 +2,19 @@ package metrics
 
 import (
 	"bufio"
-	"encoding/json"
+	"context"
 	"net/http"
 	"os"
-	"os/exec"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/user/sysdeck/internal/auth"
+	"github.com/user/sysdeck/internal/cmdexec"
+	"github.com/user/sysdeck/internal/httputil"
 )
 
 // Snapshot represents host telemetry and system status.
@@ -58,9 +60,9 @@ func HandleSnapshot(w http.ResponseWriter, r *http.Request) {
 		OSIDLike:     osIDLike,
 		Arch:         runtime.GOARCH,
 		Distribution: distro,
-		Kernel:       readKernel(),
+		Kernel:       readKernel(r.Context()),
 		LastUpdate:   readLastUpdate(),
-		LastLogin:    readLastLogin(user.Username),
+		LastLogin:    readLastLogin(r.Context(), user.Username),
 		NumCPU:       runtime.NumCPU(),
 		CPUPercent:   readCPUPercent(),
 	}
@@ -99,8 +101,7 @@ func HandleSnapshot(w http.ResponseWriter, r *http.Request) {
 		snap.DiskUsedGB = used / (1024 * 1024 * 1024)
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(snap)
+	httputil.WriteJSON(w, http.StatusOK, snap)
 }
 
 // HandleLogs returns recent system logs from journalctl, syslog, or dmesg.
@@ -108,7 +109,7 @@ func HandleLogs(w http.ResponseWriter, r *http.Request) {
 	lines := []string{}
 	source := "journald"
 
-	if out, err := exec.Command("journalctl", "-n", "40", "--no-pager", "-o", "short-iso").Output(); err == nil && len(out) > 0 {
+	if out, err := cmdexec.Output(r.Context(), 10*time.Second, "journalctl", "-n", "40", "--no-pager", "-o", "short-iso"); err == nil && len(out) > 0 {
 		lines = splitNonEmpty(string(out))
 	} else if data, err := os.ReadFile("/var/log/syslog"); err == nil {
 		source = "/var/log/syslog"
@@ -117,7 +118,7 @@ func HandleLogs(w http.ResponseWriter, r *http.Request) {
 			all = all[len(all)-40:]
 		}
 		lines = all
-	} else if out, err := exec.Command("dmesg", "-T", "--color=never").Output(); err == nil {
+	} else if out, err := cmdexec.Output(r.Context(), 10*time.Second, "dmesg", "-T", "--color=never"); err == nil {
 		source = "dmesg"
 		all := splitNonEmpty(string(out))
 		if len(all) > 40 {
@@ -129,8 +130,7 @@ func HandleLogs(w http.ResponseWriter, r *http.Request) {
 		lines = []string{"No system log source available (journald/syslog/dmesg)."}
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"source": source,
 		"lines":  lines,
 	})
@@ -245,8 +245,8 @@ func ReadDistroInfo() (string, string, string) {
 	return runtime.GOOS, id, idLike
 }
 
-func readKernel() string {
-	if out, err := exec.Command("uname", "-r").Output(); err == nil {
+func readKernel(ctx context.Context) string {
+	if out, err := cmdexec.Output(ctx, 5*time.Second, "uname", "-r"); err == nil {
 		return strings.TrimSpace(string(out))
 	}
 	return "—"
@@ -267,13 +267,13 @@ func readLastUpdate() string {
 	return "Unknown"
 }
 
-func readLastLogin(username string) string {
+func readLastLogin(ctx context.Context, username string) string {
 	if username == "" {
 		return "No prior record"
 	}
 
 	// 1. Standard wtmp `last`
-	if out, err := exec.Command("last", "-n", "2", "-F", username).Output(); err == nil {
+	if out, err := cmdexec.Output(ctx, 5*time.Second, "last", "-n", "2", "-F", username); err == nil {
 		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 			line = strings.TrimSpace(line)
 			if line == "" || strings.HasPrefix(line, "wtmp begins") {
@@ -288,7 +288,7 @@ func readLastLogin(username string) string {
 	}
 
 	// 2. Modern `lastlog2` (Ubuntu 24.04+ / 26.04)
-	if out, err := exec.Command("lastlog2", "-u", username).Output(); err == nil {
+	if out, err := cmdexec.Output(ctx, 5*time.Second, "lastlog2", "-u", username); err == nil {
 		lines := splitNonEmpty(string(out))
 		if len(lines) >= 2 && !strings.Contains(lines[1], "Never logged in") {
 			fields := strings.Fields(lines[1])
@@ -299,7 +299,7 @@ func readLastLogin(username string) string {
 	}
 
 	// 3. `who` active/recent terminal login (works in WSL2 minimal images)
-	if out, err := exec.Command("who").Output(); err == nil {
+	if out, err := cmdexec.Output(ctx, 5*time.Second, "who"); err == nil {
 		for _, line := range splitNonEmpty(string(out)) {
 			fields := strings.Fields(line)
 			if len(fields) >= 4 && fields[0] == username {

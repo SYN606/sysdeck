@@ -33,7 +33,6 @@ type controlMsg struct {
 	Type string `json:"type"`
 	Cols uint16 `json:"cols"`
 	Rows uint16 `json:"rows"`
-	Data string `json:"data"`
 }
 
 // HandleWebSocket upgrades the request and bridges a per-user PTY to the WebSocket.

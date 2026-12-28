@@ -1,25 +1,47 @@
 package firewall
 
 import (
-	"encoding/json"
+	"context"
+	"fmt"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/user/sysdeck/internal/auth"
+	"github.com/user/sysdeck/internal/cmdexec"
+	"github.com/user/sysdeck/internal/httputil"
 )
 
 var (
 	validPortRe    = regexp.MustCompile(`^[0-9]{1,5}(-[0-9]{1,5})?/(tcp|udp)$`)
-	validServiceRe = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+	validPortNumRe = regexp.MustCompile(`^[0-9]{1,5}(-[0-9]{1,5})?$`)
+	validNameRe    = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,64}$`)
+	validTargets   = map[string]bool{
+		"default":    true,
+		"ACCEPT":     true,
+		"%%REJECT%%": true,
+		"DROP":       true,
+	}
 )
 
-// HandleStatus inspects ufw and firewalld (firewall-cmd) state and returns active zone rules.
-func HandleStatus(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
+type ZoneDetails struct {
+	Name         string   `json:"name"`
+	Target       string   `json:"target"`
+	Interfaces   []string `json:"interfaces"`
+	Services     []string `json:"services"`
+	Ports        []string `json:"ports"`
+	Protocols    []string `json:"protocols"`
+	Masquerade   bool     `json:"masquerade"`
+	ForwardPorts []string `json:"forward_ports"`
+}
 
+// HandleStatus inspects ufw and firewalld state and returns all zones plus details for the selected zone.
+func HandleStatus(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
 	_, ufwErr := exec.LookPath("ufw")
 	ufwInstalled := ufwErr == nil
 
@@ -27,7 +49,7 @@ func HandleStatus(w http.ResponseWriter, r *http.Request) {
 	fwInstalled := fwErr == nil
 
 	if ufwInstalled && !fwInstalled {
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		httputil.WriteJSON(w, http.StatusOK, map[string]any{
 			"available":           false,
 			"ufw_installed":       true,
 			"firewalld_installed": false,
@@ -37,7 +59,7 @@ func HandleStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if !fwInstalled {
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		httputil.WriteJSON(w, http.StatusOK, map[string]any{
 			"available":           false,
 			"ufw_installed":       ufwInstalled,
 			"firewalld_installed": false,
@@ -46,15 +68,15 @@ func HandleStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	activeOut, activeErr := exec.Command("systemctl", "is-active", "firewalld").Output()
+	activeOut, activeErr := cmdexec.Output(ctx, 5*time.Second, "systemctl", "is-active", "firewalld")
 	svcActive := activeErr == nil && strings.TrimSpace(string(activeOut)) == "active"
 
-	stateOut, stateErr := exec.Command("firewall-cmd", "--state").CombinedOutput()
+	stateOut, stateErr := cmdexec.CombinedOutput(ctx, 5*time.Second, "firewall-cmd", "--state")
 	fwRunning := stateErr == nil && strings.TrimSpace(string(stateOut)) == "running"
 
 	if !fwRunning {
 		if svcActive && os.Geteuid() != 0 {
-			_ = json.NewEncoder(w).Encode(map[string]any{
+			httputil.WriteJSON(w, http.StatusOK, map[string]any{
 				"available":           false,
 				"ufw_installed":       ufwInstalled,
 				"firewalld_installed": true,
@@ -63,7 +85,7 @@ func HandleStatus(w http.ResponseWriter, r *http.Request) {
 			})
 			return
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		httputil.WriteJSON(w, http.StatusOK, map[string]any{
 			"available":           false,
 			"ufw_installed":       ufwInstalled,
 			"firewalld_installed": true,
@@ -73,51 +95,256 @@ func HandleStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	defaultZoneOut, _ := exec.Command("firewall-cmd", "--get-default-zone").Output()
-	zonesOut, _ := exec.Command("firewall-cmd", "--get-zones").Output()
-	listAllOut, _ := exec.Command("firewall-cmd", "--list-all").Output()
+	defaultZoneOut, _ := cmdexec.Output(ctx, 5*time.Second, "firewall-cmd", "--get-default-zone")
+	defaultZone := strings.TrimSpace(string(defaultZoneOut))
 
-	services, ports, interfaces := parseListAll(string(listAllOut))
+	zonesOut, _ := cmdexec.Output(ctx, 5*time.Second, "firewall-cmd", "--get-zones")
+	zones := strings.Fields(string(zonesOut))
 
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	selectedZone := strings.TrimSpace(r.URL.Query().Get("zone"))
+	if selectedZone == "" || !validNameRe.MatchString(selectedZone) {
+		selectedZone = defaultZone
+	}
+
+	listAllOut, err := cmdexec.Output(ctx, 10*time.Second, "firewall-cmd", "--zone="+selectedZone, "--list-all")
+	if err != nil && selectedZone != defaultZone {
+		selectedZone = defaultZone
+		listAllOut, _ = cmdexec.Output(ctx, 10*time.Second, "firewall-cmd", "--zone="+selectedZone, "--list-all")
+	}
+
+	details := parseZoneListAll(selectedZone, string(listAllOut))
+
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"available":           true,
 		"ufw_installed":       ufwInstalled,
 		"firewalld_installed": true,
-		"default_zone":        strings.TrimSpace(string(defaultZoneOut)),
-		"zones":               strings.Fields(string(zonesOut)),
-		"services":            services,
-		"ports":               ports,
-		"interfaces":          interfaces,
+		"default_zone":        defaultZone,
+		"selected_zone":       selectedZone,
+		"zones":               zones,
+		"zone_details":        details,
+		"system_interfaces":   listSystemInterfaces(),
 	})
 }
 
-func parseListAll(out string) (services, ports, interfaces []string) {
+func parseZoneListAll(zoneName, out string) ZoneDetails {
+	d := ZoneDetails{
+		Name:         zoneName,
+		Target:       "default",
+		Interfaces:   []string{},
+		Services:     []string{},
+		Ports:        []string{},
+		Protocols:    []string{},
+		ForwardPorts: []string{},
+	}
+	inForward := false
 	for _, line := range strings.Split(out, "\n") {
 		trimmed := strings.TrimSpace(line)
-		if val, ok := strings.CutPrefix(trimmed, "services:"); ok {
-			services = strings.Fields(val)
-		} else if val, ok := strings.CutPrefix(trimmed, "ports:"); ok {
-			ports = strings.Fields(val)
+		if trimmed == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "\t") || strings.HasPrefix(line, "        ") {
+			if inForward {
+				d.ForwardPorts = append(d.ForwardPorts, trimmed)
+				continue
+			}
+		}
+		inForward = false
+
+		if val, ok := strings.CutPrefix(trimmed, "target:"); ok {
+			d.Target = strings.TrimSpace(val)
 		} else if val, ok := strings.CutPrefix(trimmed, "interfaces:"); ok {
-			interfaces = strings.Fields(val)
+			d.Interfaces = strings.Fields(val)
+		} else if val, ok := strings.CutPrefix(trimmed, "services:"); ok {
+			d.Services = strings.Fields(val)
+		} else if val, ok := strings.CutPrefix(trimmed, "ports:"); ok {
+			d.Ports = strings.Fields(val)
+		} else if val, ok := strings.CutPrefix(trimmed, "protocols:"); ok {
+			d.Protocols = strings.Fields(val)
+		} else if val, ok := strings.CutPrefix(trimmed, "masquerade:"); ok {
+			d.Masquerade = strings.TrimSpace(val) == "yes"
+		} else if val, ok := strings.CutPrefix(trimmed, "forward-ports:"); ok {
+			inForward = true
+			if v := strings.TrimSpace(val); v != "" {
+				d.ForwardPorts = append(d.ForwardPorts, v)
+			}
 		}
 	}
-	return services, ports, interfaces
+	return d
 }
 
-// HandlePortAction adds or removes a permanent port rule and reloads firewalld (Admin required).
-func HandlePortAction(add bool) http.HandlerFunc {
+func listSystemInterfaces() []string {
+	ifaces, err := net.Interfaces()
+	if err != nil {
+		return nil
+	}
+	out := make([]string, 0, len(ifaces))
+	for _, iface := range ifaces {
+		if iface.Name == "lo" {
+			continue
+		}
+		out = append(out, iface.Name)
+	}
+	return out
+}
+
+func runFirewallPermanentAndReload(ctx context.Context, args ...string) error {
+	fullArgs := append([]string{"--permanent"}, args...)
+	if out, err := cmdexec.CombinedOutput(ctx, 20*time.Second, "firewall-cmd", fullArgs...); err != nil {
+		return fmt.Errorf("%s", strings.TrimSpace(string(out)))
+	}
+	if out, err := cmdexec.CombinedOutput(ctx, 20*time.Second, "firewall-cmd", "--reload"); err != nil {
+		return fmt.Errorf("%s", strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func zoneFlag(zone string) []string {
+	z := strings.TrimSpace(zone)
+	if z != "" && validNameRe.MatchString(z) {
+		return []string{"--zone=" + z}
+	}
+	return nil
+}
+
+// HandleCreateZone creates a new permanent firewalld zone.
+func HandleCreateZone(w http.ResponseWriter, r *http.Request) {
+	if _, ok := auth.RequireAdmin(w, r, true); !ok {
+		return
+	}
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := httputil.DecodeJSON(r, &req); err != nil || !validNameRe.MatchString(strings.TrimSpace(req.Name)) {
+		http.Error(w, "invalid zone name", http.StatusBadRequest)
+		return
+	}
+	if err := runFirewallPermanentAndReload(r.Context(), "--new-zone="+strings.TrimSpace(req.Name)); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "created"})
+}
+
+// HandleDeleteZone deletes a permanent custom firewalld zone.
+func HandleDeleteZone(w http.ResponseWriter, r *http.Request) {
+	if _, ok := auth.RequireAdmin(w, r, true); !ok {
+		return
+	}
+	name := strings.TrimSpace(r.URL.Query().Get("name"))
+	if !validNameRe.MatchString(name) {
+		http.Error(w, "invalid zone name", http.StatusBadRequest)
+		return
+	}
+	if err := runFirewallPermanentAndReload(r.Context(), "--delete-zone="+name); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+// HandleSetZone updates the default firewalld zone.
+func HandleSetZone(w http.ResponseWriter, r *http.Request) {
+	if _, ok := auth.RequireAdmin(w, r, true); !ok {
+		return
+	}
+	var req struct {
+		Zone string `json:"zone"`
+	}
+	if err := httputil.DecodeJSON(r, &req); err != nil || !validNameRe.MatchString(strings.TrimSpace(req.Zone)) {
+		http.Error(w, "invalid zone name", http.StatusBadRequest)
+		return
+	}
+	if out, err := cmdexec.CombinedOutput(r.Context(), 15*time.Second, "firewall-cmd", "--set-default-zone="+strings.TrimSpace(req.Zone)); err != nil {
+		http.Error(w, strings.TrimSpace(string(out)), http.StatusBadRequest)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// HandleSetTarget updates a zone's target policy (default, ACCEPT, %%REJECT%%, DROP).
+func HandleSetTarget(w http.ResponseWriter, r *http.Request) {
+	if _, ok := auth.RequireAdmin(w, r, true); !ok {
+		return
+	}
+	var req struct {
+		Zone   string `json:"zone"`
+		Target string `json:"target"`
+	}
+	if err := httputil.DecodeJSON(r, &req); err != nil || !validTargets[req.Target] {
+		http.Error(w, "invalid target policy", http.StatusBadRequest)
+		return
+	}
+	args := append(zoneFlag(req.Zone), "--set-target="+req.Target)
+	if err := runFirewallPermanentAndReload(r.Context(), args...); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// HandleSetMasquerade enables or disables NAT masquerading for a zone.
+func HandleSetMasquerade(w http.ResponseWriter, r *http.Request) {
+	if _, ok := auth.RequireAdmin(w, r, true); !ok {
+		return
+	}
+	var req struct {
+		Zone    string `json:"zone"`
+		Enabled bool   `json:"enabled"`
+	}
+	if err := httputil.DecodeJSON(r, &req); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	flag := "--remove-masquerade"
+	if req.Enabled {
+		flag = "--add-masquerade"
+	}
+	args := append(zoneFlag(req.Zone), flag)
+	if err := runFirewallPermanentAndReload(r.Context(), args...); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// HandleInterfaceAction assigns or removes a network interface from a zone.
+func HandleInterfaceAction(add bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		caller, _ := auth.UserFromContext(r.Context())
-		if !caller.IsAdmin {
-			http.Error(w, "administrative (sudo) access required", http.StatusForbidden)
+		if _, ok := auth.RequireAdmin(w, r, true); !ok {
 			return
 		}
-
 		var req struct {
+			Zone  string `json:"zone"`
+			Iface string `json:"iface"`
+		}
+		if err := httputil.DecodeJSON(r, &req); err != nil || !validNameRe.MatchString(strings.TrimSpace(req.Iface)) {
+			http.Error(w, "invalid interface name", http.StatusBadRequest)
+			return
+		}
+		flag := "--remove-interface=" + strings.TrimSpace(req.Iface)
+		if add {
+			flag = "--change-interface=" + strings.TrimSpace(req.Iface)
+		}
+		args := append(zoneFlag(req.Zone), flag)
+		if err := runFirewallPermanentAndReload(r.Context(), args...); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	}
+}
+
+// HandlePortAction adds or removes a permanent port rule in a zone.
+func HandlePortAction(add bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := auth.RequireAdmin(w, r, true); !ok {
+			return
+		}
+		var req struct {
+			Zone string `json:"zone"`
 			Port string `json:"port"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := httputil.DecodeJSON(r, &req); err != nil {
 			http.Error(w, "invalid request body", http.StatusBadRequest)
 			return
 		}
@@ -126,106 +353,158 @@ func HandlePortAction(add bool) http.HandlerFunc {
 			http.Error(w, "invalid port format (expected e.g. 8080/tcp)", http.StatusBadRequest)
 			return
 		}
-
 		flag := "--remove-port=" + port
 		if add {
 			flag = "--add-port=" + port
 		}
-		if out, err := exec.Command("firewall-cmd", "--permanent", flag).CombinedOutput(); err != nil {
-			http.Error(w, strings.TrimSpace(string(out)), http.StatusBadRequest)
+		args := append(zoneFlag(req.Zone), flag)
+		if err := runFirewallPermanentAndReload(r.Context(), args...); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if out, err := exec.Command("firewall-cmd", "--reload").CombinedOutput(); err != nil {
-			http.Error(w, strings.TrimSpace(string(out)), http.StatusInternalServerError)
-			return
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	}
 }
 
-// HandleServiceAction adds or removes a permanent service rule and reloads firewalld (Admin required).
+// HandleServiceAction adds or removes a permanent service rule in a zone.
 func HandleServiceAction(add bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		caller, _ := auth.UserFromContext(r.Context())
-		if !caller.IsAdmin {
-			http.Error(w, "administrative (sudo) access required", http.StatusForbidden)
+		if _, ok := auth.RequireAdmin(w, r, true); !ok {
 			return
 		}
-
 		var req struct {
+			Zone    string `json:"zone"`
 			Service string `json:"service"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := httputil.DecodeJSON(r, &req); err != nil {
 			http.Error(w, "invalid request body", http.StatusBadRequest)
 			return
 		}
 		svc := strings.TrimSpace(req.Service)
-		if !validServiceRe.MatchString(svc) {
+		if !validNameRe.MatchString(svc) {
 			http.Error(w, "invalid service name", http.StatusBadRequest)
 			return
 		}
-
 		flag := "--remove-service=" + svc
 		if add {
 			flag = "--add-service=" + svc
 		}
-		if out, err := exec.Command("firewall-cmd", "--permanent", flag).CombinedOutput(); err != nil {
-			http.Error(w, strings.TrimSpace(string(out)), http.StatusBadRequest)
+		args := append(zoneFlag(req.Zone), flag)
+		if err := runFirewallPermanentAndReload(r.Context(), args...); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if out, err := exec.Command("firewall-cmd", "--reload").CombinedOutput(); err != nil {
-			http.Error(w, strings.TrimSpace(string(out)), http.StatusInternalServerError)
-			return
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	}
 }
 
-// HandleSetZone updates the default firewalld zone (Admin required).
-func HandleSetZone(w http.ResponseWriter, r *http.Request) {
-	caller, _ := auth.UserFromContext(r.Context())
-	if !caller.IsAdmin {
-		http.Error(w, "administrative (sudo) access required", http.StatusForbidden)
+// HandleProtocolAction adds or removes an allowed protocol (e.g. icmp, gre, esp) in a zone.
+func HandleProtocolAction(add bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := auth.RequireAdmin(w, r, true); !ok {
+			return
+		}
+		var req struct {
+			Zone     string `json:"zone"`
+			Protocol string `json:"protocol"`
+		}
+		if err := httputil.DecodeJSON(r, &req); err != nil || !validNameRe.MatchString(strings.TrimSpace(req.Protocol)) {
+			http.Error(w, "invalid protocol name", http.StatusBadRequest)
+			return
+		}
+		proto := strings.ToLower(strings.TrimSpace(req.Protocol))
+		flag := "--remove-protocol=" + proto
+		if add {
+			flag = "--add-protocol=" + proto
+		}
+		args := append(zoneFlag(req.Zone), flag)
+		if err := runFirewallPermanentAndReload(r.Context(), args...); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	}
+}
+
+// HandleForwardPortAdd adds a port forwarding rule to a zone.
+func HandleForwardPortAdd(w http.ResponseWriter, r *http.Request) {
+	if _, ok := auth.RequireAdmin(w, r, true); !ok {
 		return
 	}
-
 	var req struct {
-		Zone string `json:"zone"`
+		Zone   string `json:"zone"`
+		Port   string `json:"port"`
+		Proto  string `json:"proto"`
+		ToPort string `json:"toport"`
+		ToAddr string `json:"toaddr"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := httputil.DecodeJSON(r, &req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
-	zone := strings.TrimSpace(req.Zone)
-	if !validServiceRe.MatchString(zone) {
-		http.Error(w, "invalid zone name", http.StatusBadRequest)
+	port := strings.TrimSpace(req.Port)
+	toport := strings.TrimSpace(req.ToPort)
+	proto := strings.ToLower(strings.TrimSpace(req.Proto))
+	toaddr := strings.TrimSpace(req.ToAddr)
+
+	if !validPortNumRe.MatchString(port) || (proto != "tcp" && proto != "udp") {
+		http.Error(w, "valid source port and protocol (tcp/udp) are required", http.StatusBadRequest)
+		return
+	}
+	if toport != "" && !validPortNumRe.MatchString(toport) {
+		http.Error(w, "invalid target port", http.StatusBadRequest)
+		return
+	}
+	if toaddr != "" && net.ParseIP(toaddr) == nil {
+		http.Error(w, "invalid target IP address", http.StatusBadRequest)
 		return
 	}
 
-	if out, err := exec.Command("firewall-cmd", "--set-default-zone="+zone).CombinedOutput(); err != nil {
-		http.Error(w, strings.TrimSpace(string(out)), http.StatusBadRequest)
-		return
+	spec := fmt.Sprintf("port=%s:proto=%s", port, proto)
+	if toport != "" {
+		spec += ":toport=" + toport
+	}
+	if toaddr != "" {
+		spec += ":toaddr=" + toaddr
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+	args := append(zoneFlag(req.Zone), "--add-forward-port="+spec)
+	if err := runFirewallPermanentAndReload(r.Context(), args...); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// HandleForwardPortRemove removes a port forwarding rule from a zone.
+func HandleForwardPortRemove(w http.ResponseWriter, r *http.Request) {
+	if _, ok := auth.RequireAdmin(w, r, true); !ok {
+		return
+	}
+	var req struct {
+		Zone string `json:"zone"`
+		Rule string `json:"rule"`
+	}
+	if err := httputil.DecodeJSON(r, &req); err != nil || strings.TrimSpace(req.Rule) == "" {
+		http.Error(w, "forward rule is required", http.StatusBadRequest)
+		return
+	}
+	args := append(zoneFlag(req.Zone), "--remove-forward-port="+strings.TrimSpace(req.Rule))
+	if err := runFirewallPermanentAndReload(r.Context(), args...); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 // HandleStartService enables and starts firewalld (requires root + Admin).
 func HandleStartService(w http.ResponseWriter, r *http.Request) {
-	caller, _ := auth.UserFromContext(r.Context())
-	if !caller.IsAdmin || os.Geteuid() != 0 {
-		http.Error(w, "root privileges (sudo ./bin/sysdeck) and Admin access required", http.StatusForbidden)
+	if _, ok := auth.RequireAdmin(w, r, true); !ok {
 		return
 	}
-	if out, err := exec.Command("systemctl", "enable", "--now", "firewalld").CombinedOutput(); err != nil {
+	if out, err := cmdexec.CombinedOutput(r.Context(), 20*time.Second, "systemctl", "enable", "--now", "firewalld"); err != nil {
 		http.Error(w, strings.TrimSpace(string(out)), http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{"status": "started"})
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "started"})
 }

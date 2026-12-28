@@ -2,7 +2,6 @@ package files
 
 import (
 	"archive/zip"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -13,6 +12,13 @@ import (
 	"strings"
 
 	"github.com/user/sysdeck/internal/auth"
+	"github.com/user/sysdeck/internal/httputil"
+)
+
+const (
+	maxUploadBytes      int64 = 512 << 20 // 512 MB max upload request body
+	maxExtractTotal     int64 = 1 << 30   // 1 GB max total uncompressed size
+	maxExtractEntrySize int64 = 256 << 20 // 256 MB max per extracted file
 )
 
 // Entry describes a file or directory item with POSIX metadata.
@@ -28,16 +34,75 @@ type Entry struct {
 	ModTime   int64  `json:"mod_time"`
 }
 
+func isWithinHome(u auth.UserIdentity, targetPath string) bool {
+	if u.HomeDir == "" {
+		return false
+	}
+	home := filepath.Clean(u.HomeDir)
+	clean := filepath.Clean(targetPath)
+	return clean == home || strings.HasPrefix(clean, home+string(filepath.Separator))
+}
+
+func resolvePath(targetPath string) string {
+	clean := filepath.Clean(targetPath)
+	if resolved, err := filepath.EvalSymlinks(clean); err == nil {
+		return resolved
+	}
+	return clean
+}
+
 func ensureModifyAllowed(u auth.UserIdentity, targetPath string) error {
 	if os.Geteuid() != 0 || u.IsAdmin {
 		return nil
 	}
-	home := filepath.Clean(u.HomeDir)
-	clean := filepath.Clean(targetPath)
-	if clean == home || strings.HasPrefix(clean, home+string(filepath.Separator)) {
+	if isWithinHome(u, resolvePath(targetPath)) {
 		return nil
 	}
 	return errors.New("administrative (sudo) access required to modify files outside your home directory")
+}
+
+// ensureReadAllowed blocks non-admin users from reading sensitive/private files when the daemon runs as root.
+func ensureReadAllowed(u auth.UserIdentity, targetPath string) error {
+	if os.Geteuid() != 0 || u.IsAdmin {
+		return nil
+	}
+	clean := resolvePath(targetPath)
+	if isWithinHome(u, clean) {
+		return nil
+	}
+	// Block known sensitive system locations outright for non-admin sessions.
+	if clean == "/root" ||
+		strings.HasPrefix(clean, "/root"+string(filepath.Separator)) ||
+		clean == "/etc/shadow" ||
+		clean == "/etc/gshadow" ||
+		clean == "/etc/sudoers" ||
+		strings.HasPrefix(clean, "/etc/sudoers.d"+string(filepath.Separator)) {
+		return errors.New("administrative (sudo) access required to read this path")
+	}
+	info, err := os.Stat(clean)
+	if err != nil {
+		return nil
+	}
+	// Require world-read (or world-exec for directories) outside $HOME.
+	perm := info.Mode().Perm()
+	if info.IsDir() {
+		if perm&0o005 != 0o005 {
+			return errors.New("administrative (sudo) access required to browse this directory")
+		}
+	} else if perm&0o004 == 0 {
+		return errors.New("administrative (sudo) access required to read this file")
+	}
+	return nil
+}
+
+// isSafeExtractTarget prevents zip-slip path traversal outside destDir.
+func isSafeExtractTarget(destDir, entryName string) (string, bool) {
+	cleanDest := filepath.Clean(destDir)
+	target := filepath.Clean(filepath.Join(cleanDest, entryName))
+	if target == cleanDest || strings.HasPrefix(target, cleanDest+string(filepath.Separator)) {
+		return target, true
+	}
+	return "", false
 }
 
 // HandleList lists directory contents, defaulting to the user's home directory.
@@ -53,6 +118,10 @@ func HandleList(w http.ResponseWriter, r *http.Request) {
 		reqPath = user.HomeDir
 	}
 	cleanPath := filepath.Clean(reqPath)
+	if err := ensureReadAllowed(user, cleanPath); err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
 
 	entries, err := os.ReadDir(cleanPath)
 	if err != nil {
@@ -92,8 +161,7 @@ func HandleList(w http.ResponseWriter, r *http.Request) {
 		parent = ""
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"path":    cleanPath,
 		"parent":  parent,
 		"entries": items,
@@ -103,12 +171,17 @@ func HandleList(w http.ResponseWriter, r *http.Request) {
 
 // HandleRead returns the UTF-8 contents of a small text file for viewing/editing.
 func HandleRead(w http.ResponseWriter, r *http.Request) {
+	user, _ := auth.UserFromContext(r.Context())
 	reqPath := r.URL.Query().Get("path")
 	if strings.TrimSpace(reqPath) == "" {
 		http.Error(w, "path is required", http.StatusBadRequest)
 		return
 	}
 	cleanPath := filepath.Clean(reqPath)
+	if err := ensureReadAllowed(user, cleanPath); err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
 
 	info, err := os.Stat(cleanPath)
 	if err != nil || info.IsDir() {
@@ -126,8 +199,7 @@ func HandleRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"path":    cleanPath,
 		"content": string(data),
 	})
@@ -142,7 +214,7 @@ type writeRequest struct {
 func HandleWrite(w http.ResponseWriter, r *http.Request) {
 	user, _ := auth.UserFromContext(r.Context())
 	var req writeRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := httputil.DecodeJSON(r, &req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
@@ -170,8 +242,7 @@ func HandleWrite(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"status": "saved",
 		"path":   cleanPath,
 	})
@@ -185,7 +256,7 @@ type mkdirRequest struct {
 func HandleMkdir(w http.ResponseWriter, r *http.Request) {
 	user, _ := auth.UserFromContext(r.Context())
 	var req mkdirRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := httputil.DecodeJSON(r, &req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
@@ -204,8 +275,7 @@ func HandleMkdir(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"status": "created",
 		"path":   cleanPath,
 	})
@@ -220,7 +290,7 @@ type chmodRequest struct {
 func HandleChmod(w http.ResponseWriter, r *http.Request) {
 	user, _ := auth.UserFromContext(r.Context())
 	var req chmodRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := httputil.DecodeJSON(r, &req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
@@ -241,8 +311,7 @@ func HandleChmod(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"status": "updated"})
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "updated"})
 }
 
 type renameRequest struct {
@@ -254,7 +323,7 @@ type renameRequest struct {
 func HandleRename(w http.ResponseWriter, r *http.Request) {
 	user, _ := auth.UserFromContext(r.Context())
 	var req renameRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := httputil.DecodeJSON(r, &req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
@@ -274,8 +343,7 @@ func HandleRename(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"status": "renamed", "path": toPath})
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "renamed", "path": toPath})
 }
 
 // HandleDelete deletes a file or directory recursively.
@@ -301,15 +369,15 @@ func HandleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"status": "deleted"})
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "deleted"})
 }
 
 // HandleUpload saves one or more multipart-uploaded files into the target folder.
 func HandleUpload(w http.ResponseWriter, r *http.Request) {
 	user, _ := auth.UserFromContext(r.Context())
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
-		http.Error(w, "invalid multipart upload: "+err.Error(), http.StatusBadRequest)
+		http.Error(w, "invalid or oversized multipart upload (max 512MB): "+err.Error(), http.StatusRequestEntityTooLarge)
 		return
 	}
 
@@ -362,8 +430,7 @@ func HandleUpload(w http.ResponseWriter, r *http.Request) {
 		saved = append(saved, destPath)
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"status": "uploaded",
 		"files":  saved,
 	})
@@ -371,12 +438,17 @@ func HandleUpload(w http.ResponseWriter, r *http.Request) {
 
 // HandleDownload streams a file, or zips a directory on the fly, as an attachment.
 func HandleDownload(w http.ResponseWriter, r *http.Request) {
+	user, _ := auth.UserFromContext(r.Context())
 	reqPath := r.URL.Query().Get("path")
 	if strings.TrimSpace(reqPath) == "" {
 		http.Error(w, "path is required", http.StatusBadRequest)
 		return
 	}
 	cleanPath := filepath.Clean(reqPath)
+	if err := ensureReadAllowed(user, cleanPath); err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
 
 	info, err := os.Stat(cleanPath)
 	if err != nil {
@@ -488,7 +560,7 @@ type compressRequest struct {
 func HandleCompress(w http.ResponseWriter, r *http.Request) {
 	user, _ := auth.UserFromContext(r.Context())
 	var req compressRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := httputil.DecodeJSON(r, &req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
@@ -516,6 +588,11 @@ func HandleCompress(w http.ResponseWriter, r *http.Request) {
 	zw := zip.NewWriter(f)
 	for _, p := range req.Paths {
 		cleanP := filepath.Clean(p)
+		if err := ensureReadAllowed(user, cleanP); err != nil {
+			_ = zw.Close()
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
 		if err := addPathToZip(zw, cleanP, filepath.Base(cleanP)); err != nil {
 			_ = zw.Close()
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -527,8 +604,7 @@ func HandleCompress(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"status": "compressed", "path": outPath})
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "compressed", "path": outPath})
 }
 
 type extractRequest struct {
@@ -536,16 +612,20 @@ type extractRequest struct {
 	Dest string `json:"dest"`
 }
 
-// HandleExtract unzips a .zip archive into the destination directory (with zip-slip protection).
+// HandleExtract unzips a .zip archive into the destination directory (with zip-slip & zip-bomb protection).
 func HandleExtract(w http.ResponseWriter, r *http.Request) {
 	user, _ := auth.UserFromContext(r.Context())
 	var req extractRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := httputil.DecodeJSON(r, &req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
 	archivePath := filepath.Clean(req.Path)
 	destDir := filepath.Clean(req.Dest)
+	if err := ensureReadAllowed(user, archivePath); err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
 	if err := ensureModifyAllowed(user, destDir); err != nil {
 		http.Error(w, err.Error(), http.StatusForbidden)
 		return
@@ -558,10 +638,10 @@ func HandleExtract(w http.ResponseWriter, r *http.Request) {
 	}
 	defer zr.Close()
 
+	var totalExtracted int64
 	for _, f := range zr.File {
-		target := filepath.Join(destDir, f.Name)
-		// Prevent zip-slip path traversal
-		if !strings.HasPrefix(filepath.Clean(target), destDir+string(filepath.Separator)) && filepath.Clean(target) != destDir {
+		target, safe := isSafeExtractTarget(destDir, f.Name)
+		if !safe {
 			http.Error(w, "unsafe path in archive: "+f.Name, http.StatusBadRequest)
 			return
 		}
@@ -584,27 +664,41 @@ func HandleExtract(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		_, copyErr := io.Copy(out, rc)
+		remaining := maxExtractTotal - totalExtracted
+		limit := min(maxExtractEntrySize, remaining)
+		written, copyErr := io.Copy(out, io.LimitReader(rc, limit+1))
 		rc.Close()
 		out.Close()
 		if copyErr != nil {
 			http.Error(w, copyErr.Error(), http.StatusInternalServerError)
 			return
 		}
+		if written > limit {
+			_ = os.Remove(target)
+			http.Error(w, "archive exceeds safe extraction size limit", http.StatusRequestEntityTooLarge)
+			return
+		}
+		totalExtracted += written
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"status": "extracted", "dest": destDir})
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "extracted", "dest": destDir})
 }
 
 // HandleZipDownload streams multiple selected files/folders as a single .zip download.
 func HandleZipDownload(w http.ResponseWriter, r *http.Request) {
+	user, _ := auth.UserFromContext(r.Context())
 	var req struct {
 		Paths []string `json:"paths"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Paths) == 0 {
+	if err := httputil.DecodeJSON(r, &req); err != nil || len(req.Paths) == 0 {
 		http.Error(w, "paths are required", http.StatusBadRequest)
 		return
+	}
+	for _, p := range req.Paths {
+		if err := ensureReadAllowed(user, filepath.Clean(p)); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
 	}
 
 	w.Header().Set("Content-Type", "application/zip")

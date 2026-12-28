@@ -2,16 +2,16 @@ package users
 
 import (
 	"bufio"
-	"bytes"
-	"encoding/json"
 	"net/http"
 	"os"
-	"os/exec"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/user/sysdeck/internal/auth"
+	"github.com/user/sysdeck/internal/cmdexec"
+	"github.com/user/sysdeck/internal/httputil"
 )
 
 var validNameRe = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
@@ -41,8 +41,7 @@ func HandleList(w http.ResponseWriter, r *http.Request) {
 	users := readPasswd(groups)
 	shells := readShells()
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"users":  users,
 		"groups": groups,
 		"shells": shells,
@@ -61,16 +60,14 @@ type createUserRequest struct {
 	NoUserGroup  bool     `json:"no_user_group"`
 }
 
-// HandleCreateUser creates a new Linux user (requires Admin/sudo session).
+// HandleCreateUser creates a new Linux user (requires Admin + root).
 func HandleCreateUser(w http.ResponseWriter, r *http.Request) {
-	caller, _ := auth.UserFromContext(r.Context())
-	if !caller.IsAdmin {
-		http.Error(w, "administrative (sudo) access required", http.StatusForbidden)
+	if _, ok := auth.RequireAdmin(w, r, true); !ok {
 		return
 	}
 
 	var req createUserRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := httputil.DecodeJSON(r, &req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
@@ -99,34 +96,26 @@ func HandleCreateUser(w http.ResponseWriter, r *http.Request) {
 		args = append(args, "-N")
 	}
 	if len(req.Groups) > 0 {
-		cleanGroups := make([]string, 0, len(req.Groups))
-		for _, g := range req.Groups {
-			if t := strings.TrimSpace(g); t != "" {
-				cleanGroups = append(cleanGroups, t)
-			}
-		}
+		cleanGroups := cleanGroupList(req.Groups)
 		if len(cleanGroups) > 0 {
 			args = append(args, "-G", strings.Join(cleanGroups, ","))
 		}
 	}
 	args = append(args, username)
 
-	if out, err := exec.Command("useradd", args...).CombinedOutput(); err != nil {
+	if out, err := cmdexec.CombinedOutput(r.Context(), 20*time.Second, "useradd", args...); err != nil {
 		http.Error(w, "useradd failed: "+strings.TrimSpace(string(out)), http.StatusBadRequest)
 		return
 	}
 
 	if req.Password != "" {
-		cmd := exec.Command("chpasswd")
-		cmd.Stdin = bytes.NewBufferString(username + ":" + req.Password + "\n")
-		if out, err := cmd.CombinedOutput(); err != nil {
+		if out, err := cmdexec.CombinedOutputWithStdin(r.Context(), 15*time.Second, username+":"+req.Password+"\n", "chpasswd"); err != nil {
 			http.Error(w, "user created, but password set failed: "+strings.TrimSpace(string(out)), http.StatusInternalServerError)
 			return
 		}
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"status": "created", "username": username})
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "created", "username": username})
 }
 
 type updateUserRequest struct {
@@ -139,22 +128,24 @@ type updateUserRequest struct {
 	Groups       []string `json:"groups"`
 }
 
-// HandleUpdateUser modifies an existing Linux user via usermod/chpasswd (requires Admin/sudo).
+// HandleUpdateUser modifies an existing non-root Linux user via usermod/chpasswd (requires Admin + root).
 func HandleUpdateUser(w http.ResponseWriter, r *http.Request) {
-	caller, _ := auth.UserFromContext(r.Context())
-	if !caller.IsAdmin {
-		http.Error(w, "administrative (sudo) access required", http.StatusForbidden)
+	if _, ok := auth.RequireAdmin(w, r, true); !ok {
 		return
 	}
 
 	var req updateUserRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := httputil.DecodeJSON(r, &req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
 	username := strings.TrimSpace(req.Username)
 	if !validNameRe.MatchString(username) {
 		http.Error(w, "invalid username", http.StatusBadRequest)
+		return
+	}
+	if username == "root" {
+		http.Error(w, "modifying the root account from the web console is disabled for safety", http.StatusForbidden)
 		return
 	}
 
@@ -170,39 +161,30 @@ func HandleUpdateUser(w http.ResponseWriter, r *http.Request) {
 		args = append(args, "-g", strings.TrimSpace(req.PrimaryGroup))
 	}
 	if req.Groups != nil {
-		cleanGroups := make([]string, 0, len(req.Groups))
-		for _, g := range req.Groups {
-			if t := strings.TrimSpace(g); t != "" {
-				cleanGroups = append(cleanGroups, t)
-			}
-		}
+		cleanGroups := cleanGroupList(req.Groups)
 		args = append(args, "-G", strings.Join(cleanGroups, ","))
 	}
 	args = append(args, username)
 
-	if out, err := exec.Command("usermod", args...).CombinedOutput(); err != nil {
+	if out, err := cmdexec.CombinedOutput(r.Context(), 20*time.Second, "usermod", args...); err != nil {
 		http.Error(w, "usermod failed: "+strings.TrimSpace(string(out)), http.StatusBadRequest)
 		return
 	}
 
 	if req.Password != "" {
-		cmd := exec.Command("chpasswd")
-		cmd.Stdin = bytes.NewBufferString(username + ":" + req.Password + "\n")
-		if out, err := cmd.CombinedOutput(); err != nil {
+		if out, err := cmdexec.CombinedOutputWithStdin(r.Context(), 15*time.Second, username+":"+req.Password+"\n", "chpasswd"); err != nil {
 			http.Error(w, "user updated, but password change failed: "+strings.TrimSpace(string(out)), http.StatusInternalServerError)
 			return
 		}
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"status": "updated", "username": username})
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "updated", "username": username})
 }
 
-// HandleDeleteUser removes a Linux user (requires Admin/sudo session).
+// HandleDeleteUser removes a Linux user (requires Admin + root).
 func HandleDeleteUser(w http.ResponseWriter, r *http.Request) {
-	caller, _ := auth.UserFromContext(r.Context())
-	if !caller.IsAdmin {
-		http.Error(w, "administrative (sudo) access required", http.StatusForbidden)
+	caller, ok := auth.RequireAdmin(w, r, true)
+	if !ok {
 		return
 	}
 
@@ -218,13 +200,12 @@ func HandleDeleteUser(w http.ResponseWriter, r *http.Request) {
 	}
 	args = append(args, username)
 
-	if out, err := exec.Command("userdel", args...).CombinedOutput(); err != nil {
+	if out, err := cmdexec.CombinedOutput(r.Context(), 20*time.Second, "userdel", args...); err != nil {
 		http.Error(w, "userdel failed: "+strings.TrimSpace(string(out)), http.StatusBadRequest)
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"status": "deleted"})
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "deleted"})
 }
 
 type createGroupRequest struct {
@@ -232,16 +213,14 @@ type createGroupRequest struct {
 	GID  string `json:"gid"`
 }
 
-// HandleCreateGroup creates a new Linux group (requires Admin/sudo session).
+// HandleCreateGroup creates a new Linux group (requires Admin + root).
 func HandleCreateGroup(w http.ResponseWriter, r *http.Request) {
-	caller, _ := auth.UserFromContext(r.Context())
-	if !caller.IsAdmin {
-		http.Error(w, "administrative (sudo) access required", http.StatusForbidden)
+	if _, ok := auth.RequireAdmin(w, r, true); !ok {
 		return
 	}
 
 	var req createGroupRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := httputil.DecodeJSON(r, &req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
 		return
 	}
@@ -257,36 +236,42 @@ func HandleCreateGroup(w http.ResponseWriter, r *http.Request) {
 	}
 	args = append(args, name)
 
-	if out, err := exec.Command("groupadd", args...).CombinedOutput(); err != nil {
+	if out, err := cmdexec.CombinedOutput(r.Context(), 15*time.Second, "groupadd", args...); err != nil {
 		http.Error(w, "groupadd failed: "+strings.TrimSpace(string(out)), http.StatusBadRequest)
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"status": "created", "name": name})
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "created", "name": name})
 }
 
-// HandleDeleteGroup removes a Linux group (requires Admin/sudo session).
+// HandleDeleteGroup removes a Linux group (requires Admin + root).
 func HandleDeleteGroup(w http.ResponseWriter, r *http.Request) {
-	caller, _ := auth.UserFromContext(r.Context())
-	if !caller.IsAdmin {
-		http.Error(w, "administrative (sudo) access required", http.StatusForbidden)
+	if _, ok := auth.RequireAdmin(w, r, true); !ok {
 		return
 	}
 
 	name := strings.TrimSpace(r.URL.Query().Get("name"))
-	if name == "" || name == "root" || name == "sudo" {
+	if name == "" || name == "root" || name == "sudo" || name == "wheel" {
 		http.Error(w, "cannot delete protected system group", http.StatusBadRequest)
 		return
 	}
 
-	if out, err := exec.Command("groupdel", name).CombinedOutput(); err != nil {
+	if out, err := cmdexec.CombinedOutput(r.Context(), 15*time.Second, "groupdel", name); err != nil {
 		http.Error(w, "groupdel failed: "+strings.TrimSpace(string(out)), http.StatusBadRequest)
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"status": "deleted"})
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "deleted"})
+}
+
+func cleanGroupList(groups []string) []string {
+	clean := make([]string, 0, len(groups))
+	for _, g := range groups {
+		if t := strings.TrimSpace(g); t != "" {
+			clean = append(clean, t)
+		}
+	}
+	return clean
 }
 
 func readPasswd(groups []SystemGroup) []SystemUser {

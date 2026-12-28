@@ -31,16 +31,21 @@ export default function OverviewPage() {
   const [logs, setLogs] = useState<string[]>([]);
   const [logSource, setLogSource] = useState("journald");
   const [loadingLogs, setLoadingLogs] = useState(false);
+  const [error, setError] = useState("");
 
   const loadLogs = useCallback(async () => {
     setLoadingLogs(true);
     try {
       const res = await fetch("/api/system/logs");
-      if (res.ok) {
-        const d = await res.json();
-        setLogSource(d.source ?? "system");
-        setLogs(d.lines ?? []);
+      if (!res.ok) {
+        setError(`Failed to load logs (${res.status})`);
+        return;
       }
+      const d = await res.json();
+      setLogSource(d.source ?? "system");
+      setLogs(d.lines ?? []);
+    } catch {
+      setError("Network error while loading system logs.");
     } finally {
       setLoadingLogs(false);
     }
@@ -48,16 +53,24 @@ export default function OverviewPage() {
 
   useEffect(() => {
     const loadMetrics = async () => {
-      const res = await fetch("/api/metrics");
-      if (!res.ok) return;
-      const d: MetricsSnapshot = await res.json();
-      setMetrics(d);
+      try {
+        const res = await fetch("/api/metrics");
+        if (!res.ok) {
+          setError(`Failed to load metrics (${res.status})`);
+          return;
+        }
+        const d: MetricsSnapshot = await res.json();
+        setMetrics(d);
+        setError("");
 
-      const usedMem = d.mem_total_kb - d.mem_avail_kb;
-      const memPct = d.mem_total_kb ? (usedMem / d.mem_total_kb) * 100 : 0;
+        const usedMem = d.mem_total_kb - d.mem_avail_kb;
+        const memPct = d.mem_total_kb ? (usedMem / d.mem_total_kb) * 100 : 0;
 
-      setCpuHistory((prev) => [...prev.slice(-(MAX_POINTS - 1)), d.cpu_percent]);
-      setMemHistory((prev) => [...prev.slice(-(MAX_POINTS - 1)), memPct]);
+        setCpuHistory((prev) => [...prev.slice(-(MAX_POINTS - 1)), d.cpu_percent]);
+        setMemHistory((prev) => [...prev.slice(-(MAX_POINTS - 1)), memPct]);
+      } catch {
+        setError("Connection lost while polling system metrics.");
+      }
     };
 
     loadMetrics();
@@ -67,7 +80,11 @@ export default function OverviewPage() {
   }, [loadLogs]);
 
   if (!metrics) {
-    return <div className="p-2 text-sm text-zinc-400">Loading system telemetry...</div>;
+    return (
+      <div className="p-2 text-sm text-zinc-400">
+        {error ? <span className="text-red-300">{error}</span> : "Loading system telemetry..."}
+      </div>
+    );
   }
 
   const usedMemKB = metrics.mem_total_kb - metrics.mem_avail_kb;
@@ -83,6 +100,11 @@ export default function OverviewPage() {
 
   return (
     <div className="flex flex-col gap-4 lg:h-[calc(100vh-6.25rem)]">
+      {error && (
+        <div className="shrink-0 rounded-xl border border-red-400/30 bg-red-500/15 px-4 py-2 text-xs text-red-200">
+          {error}
+        </div>
+      )}
       {/* Highlighted OS Hero Banner */}
       <section className="liquid-glass relative shrink-0 overflow-hidden rounded-2xl p-6">
         <div className="pointer-events-none absolute -top-16 -right-16 h-56 w-56 rounded-full bg-brand/20 blur-3xl" />

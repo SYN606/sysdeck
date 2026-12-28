@@ -1,14 +1,17 @@
 package network
 
 import (
-	"encoding/json"
+	"context"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/user/sysdeck/internal/auth"
+	"github.com/user/sysdeck/internal/cmdexec"
+	"github.com/user/sysdeck/internal/httputil"
 	"github.com/user/sysdeck/internal/metrics"
 )
 
@@ -39,11 +42,10 @@ type WifiNetwork struct {
 
 // HandleStatus inspects NetworkManager via nmcli and returns devices, connections, and Wi-Fi networks.
 func HandleStatus(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
 	isUbuntu, netplanNeedsNM := checkUbuntuNetplan()
 
 	if _, err := exec.LookPath("nmcli"); err != nil {
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		httputil.WriteJSON(w, http.StatusOK, map[string]any{
 			"available":        false,
 			"installed":        false,
 			"is_ubuntu":        isUbuntu,
@@ -53,9 +55,9 @@ func HandleStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if out, err := exec.Command("nmcli", "-t", "-f", "RUNNING", "general").Output(); err != nil ||
+	if out, err := cmdexec.Output(r.Context(), 10*time.Second, "nmcli", "-t", "-f", "RUNNING", "general"); err != nil ||
 		strings.TrimSpace(string(out)) != "running" {
-		_ = json.NewEncoder(w).Encode(map[string]any{
+		httputil.WriteJSON(w, http.StatusOK, map[string]any{
 			"available":        false,
 			"installed":        true,
 			"is_ubuntu":        isUbuntu,
@@ -65,11 +67,12 @@ func HandleStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	devices := readDevices()
-	connections := readConnections()
-	wifi := readWifi()
+	ctx := r.Context()
+	devices := readDevices(ctx)
+	connections := readConnections(ctx)
+	wifi := readWifi(ctx)
 
-	_ = json.NewEncoder(w).Encode(map[string]any{
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"available":        true,
 		"installed":        true,
 		"is_ubuntu":        isUbuntu,
@@ -112,13 +115,7 @@ func checkUbuntuNetplan() (bool, bool) {
 
 // HandleNetplanUseNM configures Netplan on Ubuntu to use NetworkManager as renderer and applies it.
 func HandleNetplanUseNM(w http.ResponseWriter, r *http.Request) {
-	caller, _ := auth.UserFromContext(r.Context())
-	if !caller.IsAdmin {
-		http.Error(w, "administrative (sudo) access required", http.StatusForbidden)
-		return
-	}
-	if os.Geteuid() != 0 {
-		http.Error(w, "permission denied: run SysDeck with sudo (sudo ./bin/sysdeck) to modify /etc/netplan", http.StatusForbidden)
+	if _, ok := auth.RequireAdmin(w, r, true); !ok {
 		return
 	}
 
@@ -138,7 +135,6 @@ func HandleNetplanUseNM(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Ensure a NetworkManager renderer config exists
 	nmCfgPath := "/etc/netplan/01-network-manager-all.yaml"
 	if len(matches) == 0 {
 		content := "network:\n  version: 2\n  renderer: NetworkManager\n"
@@ -157,17 +153,16 @@ func HandleNetplanUseNM(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if out, err := exec.Command("netplan", "apply").CombinedOutput(); err != nil {
+	if out, err := cmdexec.CombinedOutput(r.Context(), 30*time.Second, "netplan", "apply"); err != nil {
 		http.Error(w, "netplan apply failed: "+strings.TrimSpace(string(out)), http.StatusInternalServerError)
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{"status": "applied"})
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "applied"})
 }
 
-func readDevices() []Device {
-	out, err := exec.Command("nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device").Output()
+func readDevices(ctx context.Context) []Device {
+	out, err := cmdexec.Output(ctx, 10*time.Second, "nmcli", "-t", "-f", "DEVICE,TYPE,STATE,CONNECTION", "device")
 	if err != nil {
 		return nil
 	}
@@ -187,14 +182,18 @@ func readDevices() []Device {
 			State:      parts[2],
 			Connection: parts[3],
 		}
-		fillDeviceIP(&dev)
+		if dev.Type == "loopback" {
+			dev.IPv4 = "127.0.0.1/8"
+		} else {
+			fillDeviceIP(ctx, &dev)
+		}
 		list = append(list, dev)
 	}
 	return list
 }
 
-func fillDeviceIP(dev *Device) {
-	out, err := exec.Command("nmcli", "-t", "-f", "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS", "device", "show", dev.Device).Output()
+func fillDeviceIP(ctx context.Context, dev *Device) {
+	out, err := cmdexec.Output(ctx, 5*time.Second, "nmcli", "-t", "-f", "IP4.ADDRESS,IP4.GATEWAY,IP4.DNS", "device", "show", dev.Device)
 	if err != nil {
 		return
 	}
@@ -215,8 +214,8 @@ func fillDeviceIP(dev *Device) {
 	}
 }
 
-func readConnections() []Connection {
-	out, err := exec.Command("nmcli", "-t", "-f", "NAME,UUID,TYPE,DEVICE", "connection", "show").Output()
+func readConnections(ctx context.Context) []Connection {
+	out, err := cmdexec.Output(ctx, 10*time.Second, "nmcli", "-t", "-f", "NAME,UUID,TYPE,DEVICE", "connection", "show")
 	if err != nil {
 		return nil
 	}
@@ -240,8 +239,8 @@ func readConnections() []Connection {
 	return list
 }
 
-func readWifi() []WifiNetwork {
-	out, err := exec.Command("nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list").Output()
+func readWifi(ctx context.Context) []WifiNetwork {
+	out, err := cmdexec.Output(ctx, 10*time.Second, "nmcli", "-t", "-f", "IN-USE,SSID,SIGNAL,SECURITY", "device", "wifi", "list")
 	if err != nil {
 		return nil
 	}
@@ -294,48 +293,42 @@ func splitEscapedColon(s string) []string {
 // HandleConnectionAction brings a connection up or down (Admin required).
 func HandleConnectionAction(action string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		caller, _ := auth.UserFromContext(r.Context())
-		if !caller.IsAdmin {
-			http.Error(w, "administrative (sudo) access required", http.StatusForbidden)
+		if _, ok := auth.RequireAdmin(w, r, false); !ok {
 			return
 		}
 		var req struct {
 			Name string `json:"name"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
+		if err := httputil.DecodeJSON(r, &req); err != nil || strings.TrimSpace(req.Name) == "" {
 			http.Error(w, "connection name is required", http.StatusBadRequest)
 			return
 		}
-		if out, err := exec.Command("nmcli", "connection", action, strings.TrimSpace(req.Name)).CombinedOutput(); err != nil {
+		if out, err := cmdexec.CombinedOutput(r.Context(), 25*time.Second, "nmcli", "connection", action, strings.TrimSpace(req.Name)); err != nil {
 			http.Error(w, strings.TrimSpace(string(out)), http.StatusBadRequest)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	}
 }
 
 // HandleDeviceAction connects or disconnects a network device (Admin required).
 func HandleDeviceAction(action string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		caller, _ := auth.UserFromContext(r.Context())
-		if !caller.IsAdmin {
-			http.Error(w, "administrative (sudo) access required", http.StatusForbidden)
+		if _, ok := auth.RequireAdmin(w, r, false); !ok {
 			return
 		}
 		var req struct {
 			Device string `json:"device"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Device) == "" {
+		if err := httputil.DecodeJSON(r, &req); err != nil || strings.TrimSpace(req.Device) == "" {
 			http.Error(w, "device name is required", http.StatusBadRequest)
 			return
 		}
-		if out, err := exec.Command("nmcli", "device", action, strings.TrimSpace(req.Device)).CombinedOutput(); err != nil {
+		if out, err := cmdexec.CombinedOutput(r.Context(), 25*time.Second, "nmcli", "device", action, strings.TrimSpace(req.Device)); err != nil {
 			http.Error(w, strings.TrimSpace(string(out)), http.StatusBadRequest)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+		httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	}
 }
 
@@ -347,11 +340,12 @@ func HandleConnectionDetails(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	out, err := exec.Command(
+	out, err := cmdexec.Output(
+		r.Context(), 10*time.Second,
 		"nmcli", "-t", "-f",
 		"ipv4.method,ipv4.addresses,ipv4.gateway,ipv4.dns,connection.autoconnect",
 		"connection", "show", name,
-	).Output()
+	)
 	if err != nil {
 		http.Error(w, "failed to read connection details", http.StatusBadRequest)
 		return
@@ -388,13 +382,12 @@ func HandleConnectionDetails(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(details)
+	httputil.WriteJSON(w, http.StatusOK, details)
 }
 
 type updateConnectionRequest struct {
 	Name        string `json:"name"`
-	Method      string `json:"method"` // "auto" or "manual"
+	Method      string `json:"method"`
 	Addresses   string `json:"addresses"`
 	Gateway     string `json:"gateway"`
 	DNS         string `json:"dns"`
@@ -404,14 +397,12 @@ type updateConnectionRequest struct {
 
 // HandleConnectionUpdate modifies a NetworkManager connection's IPv4 & autoconnect settings (Admin required).
 func HandleConnectionUpdate(w http.ResponseWriter, r *http.Request) {
-	caller, _ := auth.UserFromContext(r.Context())
-	if !caller.IsAdmin {
-		http.Error(w, "administrative (sudo) access required", http.StatusForbidden)
+	if _, ok := auth.RequireAdmin(w, r, false); !ok {
 		return
 	}
 
 	var req updateConnectionRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Name) == "" {
+	if err := httputil.DecodeJSON(r, &req); err != nil || strings.TrimSpace(req.Name) == "" {
 		http.Error(w, "connection name is required", http.StatusBadRequest)
 		return
 	}
@@ -441,18 +432,17 @@ func HandleConnectionUpdate(w http.ResponseWriter, r *http.Request) {
 		)
 	}
 
-	if out, err := exec.Command("nmcli", args...).CombinedOutput(); err != nil {
+	if out, err := cmdexec.CombinedOutput(r.Context(), 20*time.Second, "nmcli", args...); err != nil {
 		http.Error(w, strings.TrimSpace(string(out)), http.StatusBadRequest)
 		return
 	}
 
 	if req.ApplyNow {
-		if out, err := exec.Command("nmcli", "connection", "up", name).CombinedOutput(); err != nil {
+		if out, err := cmdexec.CombinedOutput(r.Context(), 25*time.Second, "nmcli", "connection", "up", name); err != nil {
 			http.Error(w, "saved, but failed to bring connection up: "+strings.TrimSpace(string(out)), http.StatusBadRequest)
 			return
 		}
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]string{"status": "updated"})
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "updated"})
 }
