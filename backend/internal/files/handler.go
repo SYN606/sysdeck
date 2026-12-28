@@ -436,6 +436,37 @@ func HandleUpload(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// HandleStream serves a media or previewable file inline with HTTP Range support.
+func HandleStream(w http.ResponseWriter, r *http.Request) {
+	user, _ := auth.UserFromContext(r.Context())
+	reqPath := r.URL.Query().Get("path")
+	if strings.TrimSpace(reqPath) == "" {
+		http.Error(w, "path is required", http.StatusBadRequest)
+		return
+	}
+	cleanPath := filepath.Clean(reqPath)
+	if err := ensureReadAllowed(user, cleanPath); err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+
+	f, err := os.Open(cleanPath)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusNotFound)
+		return
+	}
+	defer f.Close()
+
+	info, err := f.Stat()
+	if err != nil || info.IsDir() {
+		http.Error(w, "not a streamable file", http.StatusBadRequest)
+		return
+	}
+
+	w.Header().Set("Content-Disposition", `inline; filename="`+strings.ReplaceAll(info.Name(), `"`, "")+`"`)
+	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+}
+
 // HandleDownload streams a file, or zips a directory on the fly, as an attachment.
 func HandleDownload(w http.ResponseWriter, r *http.Request) {
 	user, _ := auth.UserFromContext(r.Context())

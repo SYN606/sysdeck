@@ -197,6 +197,7 @@ func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 	mux.Handle("POST /api/files/rename", requireAuth(http.HandlerFunc(files.HandleRename)))
 	mux.Handle("POST /api/files/upload", requireAuth(http.HandlerFunc(files.HandleUpload)))
 	mux.Handle("GET /api/files/download", requireAuth(http.HandlerFunc(files.HandleDownload)))
+	mux.Handle("GET /api/files/stream", requireAuth(http.HandlerFunc(files.HandleStream)))
 	mux.Handle("POST /api/files/compress", requireAuth(http.HandlerFunc(files.HandleCompress)))
 	mux.Handle("POST /api/files/extract", requireAuth(http.HandlerFunc(files.HandleExtract)))
 	mux.Handle("POST /api/files/zip-download", requireAuth(http.HandlerFunc(files.HandleZipDownload)))

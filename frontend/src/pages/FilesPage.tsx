@@ -13,6 +13,7 @@ import {
   FolderPlus,
   Info,
   Pencil,
+  Play,
   RefreshCw,
   Settings,
   Trash2,
@@ -24,9 +25,12 @@ import FileEditorPane from "../components/FileEditorPane";
 import FileIcon from "../components/FileIcon";
 import FileStatusBar, { type DiskStats } from "../components/files/FileStatusBar";
 import FileToolbar from "../components/files/FileToolbar";
+import MediaPlayerModal from "../components/files/MediaPlayerModal";
 import Modal from "../components/Modal";
 import PropertiesModal from "../components/PropertiesModal";
+import { getCookie, setCookie } from "../utils/cookies";
 import { formatBytes, formatDate } from "../utils/format";
+import { getMediaKind } from "../utils/media";
 import type { FileEntry } from "../types";
 
 interface FilesPageProps {
@@ -44,15 +48,21 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
   const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [viewMode, setViewMode] = useState<"list" | "grid">(() =>
-    localStorage.getItem("sysdeck_fm_view") === "grid" ? "grid" : "list"
+    getCookie("sysdeck_fm_view") === "grid" ? "grid" : "list"
   );
   const [showHidden, setShowHidden] = useState<boolean>(() =>
-    localStorage.getItem("sysdeck_fm_hidden") !== "false"
+    getCookie("sysdeck_fm_hidden") === "true"
   );
   const [showSettings, setShowSettings] = useState(false);
-  const [sortKey, setSortKey] = useState<SortKey>("name");
-  const [sortAsc, setSortAsc] = useState(true);
+  const [sortKey, setSortKey] = useState<SortKey>(() => {
+    const saved = getCookie("sysdeck_fm_sort_key");
+    return saved === "owner" || saved === "size" || saved === "mod_time" ? saved : "name";
+  });
+  const [sortAsc, setSortAsc] = useState<boolean>(() =>
+    getCookie("sysdeck_fm_sort_asc") !== "false"
+  );
   const [propsEntry, setPropsEntry] = useState<FileEntry | null>(null);
+  const [mediaEntry, setMediaEntry] = useState<FileEntry | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<string[] | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -75,12 +85,20 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
   const isDirty = editorPath !== null && editorContent !== savedContent;
 
   useEffect(() => {
-    localStorage.setItem("sysdeck_fm_view", viewMode);
+    setCookie("sysdeck_fm_view", viewMode, 7);
   }, [viewMode]);
 
   useEffect(() => {
-    localStorage.setItem("sysdeck_fm_hidden", String(showHidden));
+    setCookie("sysdeck_fm_hidden", String(showHidden), 7);
   }, [showHidden]);
+
+  useEffect(() => {
+    setCookie("sysdeck_fm_sort_key", sortKey, 7);
+  }, [sortKey]);
+
+  useEffect(() => {
+    setCookie("sysdeck_fm_sort_asc", String(sortAsc), 7);
+  }, [sortAsc]);
 
   const loadDir = useCallback(async (targetPath: string) => {
     setLoading(true);
@@ -111,6 +129,10 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
   const openEntry = async (entry: FileEntry) => {
     if (entry.is_dir) {
       loadDir(entry.path);
+      return;
+    }
+    if (getMediaKind(entry.name)) {
+      setMediaEntry(entry);
       return;
     }
     setError("");
@@ -346,6 +368,11 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
     return list;
   }, [entries, search, showHidden, sortKey, sortAsc]);
 
+  const mediaEntries = useMemo(
+    () => sortedEntries.filter((e) => !e.is_dir && getMediaKind(e.name) !== null),
+    [sortedEntries]
+  );
+
   const selectedEntries = useMemo(
     () => sortedEntries.filter((e) => selected.has(e.path)),
     [sortedEntries, selected]
@@ -379,11 +406,18 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
 
     const targets = selected.has(entry.path) ? Array.from(selected) : [entry.path];
     const isZip = !entry.is_dir && entry.name.toLowerCase().endsWith(".zip");
+    const mediaKind = entry.is_dir ? null : getMediaKind(entry.name);
 
     const items: ContextMenuItem[] = [
       {
-        label: entry.is_dir ? "Open Folder" : "Open in Editor",
-        icon: FolderOpen,
+        label: entry.is_dir
+          ? "Open Folder"
+          : mediaKind === "video"
+          ? "Play Video"
+          : mediaKind === "audio"
+          ? "Play Audio"
+          : "Open in Editor",
+        icon: mediaKind ? Play : FolderOpen,
         onClick: () => openEntry(entry),
       },
       {
@@ -672,6 +706,24 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
           onUpdated={() => loadDir(path)}
         />
       )}
+
+      {mediaEntry && (() => {
+        const kind = getMediaKind(mediaEntry.name);
+        if (!kind) return null;
+        const idx = mediaEntries.findIndex((e) => e.path === mediaEntry.path);
+        return (
+          <MediaPlayerModal
+            entry={mediaEntry}
+            kind={kind}
+            hasPrev={idx > 0}
+            hasNext={idx >= 0 && idx < mediaEntries.length - 1}
+            onPrev={() => idx > 0 && setMediaEntry(mediaEntries[idx - 1])}
+            onNext={() => idx >= 0 && idx < mediaEntries.length - 1 && setMediaEntry(mediaEntries[idx + 1])}
+            onDownload={handleDownload}
+            onClose={() => setMediaEntry(null)}
+          />
+        );
+      })()}
 
       {confirmDelete && (
         <ConfirmModal
