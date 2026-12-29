@@ -647,18 +647,18 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
                         Name {sortKey === "name" && <SortIcon className="h-3.5 w-3.5" />}
                       </button>
                     </th>
-                    <th className="px-3.5 py-2.5 font-medium">
+                    <th className="hidden px-3.5 py-2.5 font-medium md:table-cell">
                       <button onClick={() => toggleSort("owner")} className="flex items-center gap-1 hover:text-white">
                         Owner {sortKey === "owner" && <SortIcon className="h-3.5 w-3.5" />}
                       </button>
                     </th>
-                    <th className="px-3.5 py-2.5 font-medium">Permissions</th>
+                    <th className="hidden px-3.5 py-2.5 font-medium md:table-cell">Permissions</th>
                     <th className="px-3.5 py-2.5 text-right font-medium">
                       <button onClick={() => toggleSort("size")} className="ml-auto flex items-center gap-1 hover:text-white">
                         Size {sortKey === "size" && <SortIcon className="h-3.5 w-3.5" />}
                       </button>
                     </th>
-                    <th className="px-3.5 py-2.5 font-medium">
+                    <th className="hidden px-3.5 py-2.5 font-medium lg:table-cell">
                       <button onClick={() => toggleSort("mod_time")} className="flex items-center gap-1 hover:text-white">
                         Modified {sortKey === "mod_time" && <SortIcon className="h-3.5 w-3.5" />}
                       </button>
@@ -701,16 +701,16 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
                             <span className="truncate">{entry.name}</span>
                           </div>
                         </td>
-                        <td className="whitespace-nowrap px-3.5 py-2.5 font-mono text-[13px] text-zinc-400">
+                        <td className="hidden whitespace-nowrap px-3.5 py-2.5 font-mono text-[13px] text-zinc-400 md:table-cell">
                           {entry.owner}:{entry.group}
                         </td>
-                        <td className="whitespace-nowrap px-3.5 py-2.5 font-mono text-[13px] text-zinc-400">
+                        <td className="hidden whitespace-nowrap px-3.5 py-2.5 font-mono text-[13px] text-zinc-400 md:table-cell">
                           {entry.mode}
                         </td>
                         <td className="whitespace-nowrap px-3.5 py-2.5 text-right text-zinc-400">
                           {entry.is_dir ? "—" : formatBytes(entry.size)}
                         </td>
-                        <td className="whitespace-nowrap px-3.5 py-2.5 text-zinc-400">
+                        <td className="hidden whitespace-nowrap px-3.5 py-2.5 text-zinc-400 lg:table-cell">
                           {formatDate(entry.mod_time)}
                         </td>
                       </tr>

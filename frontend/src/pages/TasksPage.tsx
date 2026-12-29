@@ -200,9 +200,9 @@ export default function TasksPage({ currentUser }: { currentUser: UserIdentity }
             <thead className="sticky top-0 z-10 border-b border-white/10 bg-[#0d0d12]/95 text-[11px] uppercase tracking-wider text-zinc-400">
               <tr>
                 <th className="px-4 py-3">Timer Unit</th>
-                <th className="px-3 py-3">Activates</th>
+                <th className="hidden px-3 py-3 md:table-cell">Activates</th>
                 <th className="px-3 py-3">Next Run</th>
-                <th className="px-3 py-3">Last Run</th>
+                <th className="hidden px-3 py-3 lg:table-cell">Last Run</th>
                 <th className="px-3 py-3">Enabled</th>
                 {currentUser.is_admin && <th className="px-4 py-3 text-right">Actions</th>}
               </tr>
@@ -212,10 +212,10 @@ export default function TasksPage({ currentUser }: { currentUser: UserIdentity }
                 const isEnabled = t.enabled === "enabled";
                 return (
                   <tr key={t.unit} className="hover:bg-white/[0.03]">
-                    <td className="px-4 py-2.5 font-mono font-medium text-white">{t.unit}</td>
-                    <td className="px-3 py-2.5 font-mono text-zinc-400">{t.activates || "—"}</td>
+                    <td className="max-w-[160px] truncate px-4 py-2.5 font-mono font-medium text-white sm:max-w-none">{t.unit}</td>
+                    <td className="hidden px-3 py-2.5 font-mono text-zinc-400 md:table-cell">{t.activates || "—"}</td>
                     <td className="px-3 py-2.5 font-mono text-zinc-300">{t.next}</td>
-                    <td className="px-3 py-2.5 font-mono text-zinc-400">{t.last}</td>
+                    <td className="hidden px-3 py-2.5 font-mono text-zinc-400 lg:table-cell">{t.last}</td>
                     <td className="px-3 py-2.5">
                       {currentUser.is_admin && (t.enabled === "enabled" || t.enabled === "disabled") ? (
                         <ToggleSwitch

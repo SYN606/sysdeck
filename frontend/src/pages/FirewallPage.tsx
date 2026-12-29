@@ -526,13 +526,13 @@ export default function FirewallPage({ currentUser }: FirewallPageProps) {
                   });
                   setNewService("");
                 }}
-                className="flex items-center gap-2"
+                className="flex w-full items-center gap-2 sm:w-auto"
               >
                 <input
                   value={newService}
                   onChange={(e) => setNewService(e.target.value)}
                   placeholder="e.g. http, https, ssh"
-                  className="w-40 rounded-lg border border-white/15 bg-black/45 px-3 py-1.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-brand/80"
+                  className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/45 px-3 py-1.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-brand/80 sm:w-40 sm:flex-none"
                 />
                 <button
                   type="submit"
@@ -589,13 +589,13 @@ export default function FirewallPage({ currentUser }: FirewallPageProps) {
                   });
                   setNewProtocol("");
                 }}
-                className="flex items-center gap-2"
+                className="flex w-full items-center gap-2 sm:w-auto"
               >
                 <input
                   value={newProtocol}
                   onChange={(e) => setNewProtocol(e.target.value)}
                   placeholder="e.g. icmp, gre, esp"
-                  className="w-40 rounded-lg border border-white/15 bg-black/45 px-3 py-1.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-brand/80"
+                  className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/45 px-3 py-1.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-brand/80 sm:w-40 sm:flex-none"
                 />
                 <button
                   type="submit"
@@ -655,13 +655,13 @@ export default function FirewallPage({ currentUser }: FirewallPageProps) {
                   });
                   setNewPort("");
                 }}
-                className="flex items-center gap-2"
+                className="flex w-full items-center gap-2 sm:w-auto"
               >
                 <input
                   value={newPort}
                   onChange={(e) => setNewPort(e.target.value)}
                   placeholder="9090 or 8000-8010"
-                  className="w-36 rounded-lg border border-white/15 bg-black/45 px-2.5 py-1.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-brand/80"
+                  className="min-w-0 flex-1 rounded-lg border border-white/15 bg-black/45 px-2.5 py-1.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-brand/80 sm:w-36 sm:flex-none"
                 />
                 <select
                   value={newProto}
@@ -736,19 +736,19 @@ export default function FirewallPage({ currentUser }: FirewallPageProps) {
                   setFwdToPort("");
                   setFwdToAddr("");
                 }}
-                className="mt-3 flex flex-wrap items-center gap-2"
+                className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5"
               >
                 <input
                   value={fwdPort}
                   onChange={(e) => setFwdPort(e.target.value)}
                   placeholder="From port (e.g. 80)"
                   required
-                  className="w-32 rounded-lg border border-white/15 bg-black/45 px-2.5 py-1.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-brand/80"
+                  className="min-w-0 rounded-lg border border-white/15 bg-black/45 px-2.5 py-1.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-brand/80"
                 />
                 <select
                   value={fwdProto}
                   onChange={(e) => setFwdProto(e.target.value as "tcp" | "udp")}
-                  className="rounded-lg border border-white/15 bg-[#0d0d11] px-2 py-1.5 text-xs text-white outline-none"
+                  className="min-w-0 rounded-lg border border-white/15 bg-[#0d0d11] px-2 py-1.5 text-xs text-white outline-none"
                 >
                   <option value="tcp">TCP</option>
                   <option value="udp">UDP</option>
@@ -757,17 +757,17 @@ export default function FirewallPage({ currentUser }: FirewallPageProps) {
                   value={fwdToPort}
                   onChange={(e) => setFwdToPort(e.target.value)}
                   placeholder="To port (e.g. 8080)"
-                  className="w-32 rounded-lg border border-white/15 bg-black/45 px-2.5 py-1.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-brand/80"
+                  className="min-w-0 rounded-lg border border-white/15 bg-black/45 px-2.5 py-1.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-brand/80"
                 />
                 <input
                   value={fwdToAddr}
                   onChange={(e) => setFwdToAddr(e.target.value)}
                   placeholder="To IP (optional)"
-                  className="w-32 rounded-lg border border-white/15 bg-black/45 px-2.5 py-1.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-brand/80"
+                  className="min-w-0 rounded-lg border border-white/15 bg-black/45 px-2.5 py-1.5 text-xs text-white placeholder-zinc-500 outline-none focus:border-brand/80"
                 />
                 <button
                   type="submit"
-                  className="liquid-btn-primary flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold"
+                  className="liquid-btn-primary col-span-2 flex items-center justify-center gap-1 rounded-lg px-3 py-1.5 text-xs font-semibold sm:col-span-1"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   Forward

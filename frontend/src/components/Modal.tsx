@@ -24,11 +24,11 @@ export default function Modal({
 
   return (
     <div
-      className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-4 backdrop-blur-sm"
+      className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-2 backdrop-blur-sm sm:p-4"
       onClick={onClose}
     >
       <div
-        className={`liquid-overlay w-full ${maxWidthClass} rounded-2xl p-6`}
+        className={`liquid-overlay max-h-[90vh] w-full overflow-y-auto ${maxWidthClass} rounded-2xl p-4 sm:p-6`}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-3">

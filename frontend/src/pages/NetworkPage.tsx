@@ -612,8 +612,8 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
             <thead>
               <tr className="border-b border-white/10 text-xs uppercase tracking-wider text-zinc-400">
                 <th className="px-3.5 py-2.5 font-medium">Name</th>
-                <th className="px-3.5 py-2.5 font-medium">Type</th>
-                <th className="px-3.5 py-2.5 font-medium">Device</th>
+                <th className="hidden px-3.5 py-2.5 font-medium md:table-cell">Type</th>
+                <th className="hidden px-3.5 py-2.5 font-medium sm:table-cell">Device</th>
                 <th className="px-3.5 py-2.5 font-medium">Status</th>
                 {currentUser.is_admin && (
                   <th className="px-3.5 py-2.5 text-right font-medium">Action</th>
@@ -623,9 +623,9 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
             <tbody>
               {connections.map((c) => (
                 <tr key={c.uuid} className="border-b border-white/[0.05] hover:bg-white/[0.04]">
-                  <td className="px-3.5 py-2.5 font-medium text-white">{c.name}</td>
-                  <td className="px-3.5 py-2.5 font-mono text-xs text-zinc-400">{c.type}</td>
-                  <td className="px-3.5 py-2.5 font-mono text-xs text-zinc-300">
+                  <td className="max-w-[160px] truncate px-3.5 py-2.5 font-medium text-white sm:max-w-none">{c.name}</td>
+                  <td className="hidden px-3.5 py-2.5 font-mono text-xs text-zinc-400 md:table-cell">{c.type}</td>
+                  <td className="hidden px-3.5 py-2.5 font-mono text-xs text-zinc-300 sm:table-cell">
                     {c.device || "—"}
                   </td>
                   <td className="px-3.5 py-2.5">

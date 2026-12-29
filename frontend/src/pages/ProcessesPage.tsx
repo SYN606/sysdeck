@@ -61,18 +61,18 @@ const ProcessRow = memo(function ProcessRow({
 }) {
   return (
     <tr className="perf-row hover:bg-white/[0.03]">
-      <td className="px-4 py-2 text-zinc-300">{p.pid}</td>
-      <td className="px-3 py-2 text-zinc-300">{p.user}</td>
+      <td className="px-3 py-2 text-zinc-300 sm:px-4">{p.pid}</td>
+      <td className="hidden px-3 py-2 text-zinc-300 md:table-cell">{p.user}</td>
       <td className="px-3 py-2">
         <span className={p.cpu_pct > 25 ? "font-semibold text-brand" : "text-zinc-200"}>
           {p.cpu_pct.toFixed(1)}%
         </span>
       </td>
       <td className="px-3 py-2 text-emerald-300">{p.mem_pct.toFixed(1)}%</td>
-      <td className="px-3 py-2 text-zinc-400">{formatBytes(p.rss_kb * 1024)}</td>
-      <td className="px-3 py-2 text-zinc-400">{p.threads}</td>
-      <td className="px-3 py-2 text-zinc-400">{p.state}</td>
-      <td className="max-w-md truncate px-3 py-2 text-zinc-200" title={p.command}>
+      <td className="hidden px-3 py-2 text-zinc-400 md:table-cell">{formatBytes(p.rss_kb * 1024)}</td>
+      <td className="hidden px-3 py-2 text-zinc-400 lg:table-cell">{p.threads}</td>
+      <td className="hidden px-3 py-2 text-zinc-400 lg:table-cell">{p.state}</td>
+      <td className="max-w-[140px] truncate px-3 py-2 text-zinc-200 sm:max-w-md" title={p.command}>
         {p.command}
       </td>
       {isAdmin && (
@@ -391,10 +391,10 @@ export default function ProcessesPage({ currentUser }: { currentUser: UserIdenti
           <table className="w-full text-left text-xs">
             <thead className="sticky top-0 z-10 border-b border-white/10 bg-[#0d0d12]/95 text-[11px] uppercase tracking-wider text-zinc-400 backdrop-blur">
               <tr>
-                <th className="cursor-pointer px-4 py-2.5 hover:text-white" onClick={() => toggleSort("pid")}>
+                <th className="cursor-pointer px-3 py-2.5 hover:text-white sm:px-4" onClick={() => toggleSort("pid")}>
                   PID {sortBy === "pid" ? (sortDesc ? "↓" : "↑") : ""}
                 </th>
-                <th className="cursor-pointer px-3 py-2.5 hover:text-white" onClick={() => toggleSort("user")}>
+                <th className="hidden cursor-pointer px-3 py-2.5 hover:text-white md:table-cell" onClick={() => toggleSort("user")}>
                   User {sortBy === "user" ? (sortDesc ? "↓" : "↑") : ""}
                 </th>
                 <th className="cursor-pointer px-3 py-2.5 hover:text-white" onClick={() => toggleSort("cpu_pct")}>
@@ -403,9 +403,9 @@ export default function ProcessesPage({ currentUser }: { currentUser: UserIdenti
                 <th className="cursor-pointer px-3 py-2.5 hover:text-white" onClick={() => toggleSort("mem_pct")}>
                   MEM% {sortBy === "mem_pct" ? (sortDesc ? "↓" : "↑") : ""}
                 </th>
-                <th className="px-3 py-2.5">RSS</th>
-                <th className="px-3 py-2.5">THR</th>
-                <th className="px-3 py-2.5">S</th>
+                <th className="hidden px-3 py-2.5 md:table-cell">RSS</th>
+                <th className="hidden px-3 py-2.5 lg:table-cell">THR</th>
+                <th className="hidden px-3 py-2.5 lg:table-cell">S</th>
                 <th className="cursor-pointer px-3 py-2.5 hover:text-white" onClick={() => toggleSort("name")}>
                   Command {sortBy === "name" ? (sortDesc ? "↓" : "↑") : ""}
                 </th>
