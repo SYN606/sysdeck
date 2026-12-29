@@ -602,15 +602,17 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
         )}
 
         {/* Split Body: Disks Sidebar + Directory Listing + Centralized Text Editor */}
-        <div className="flex min-h-0 flex-1 divide-x divide-white/10">
+        <div className="relative flex min-h-0 flex-1 divide-x divide-white/10">
           {showDisks && (
-            <FileDrivesSidebar
-              currentPath={path}
-              homeDir={homeDir}
-              devices={devices}
-              loading={loadingDevices}
-              onNavigate={loadDir}
-            />
+            <div className="max-md:absolute max-md:inset-y-0 max-md:left-0 max-md:z-20 max-md:flex max-md:bg-[#09090d]/95 max-md:backdrop-blur-xl">
+              <FileDrivesSidebar
+                currentPath={path}
+                homeDir={homeDir}
+                devices={devices}
+                loading={loadingDevices}
+                onNavigate={loadDir}
+              />
+            </div>
           )}
           <div
             className={`min-h-0 min-w-0 flex-1 overflow-auto p-2 transition ${

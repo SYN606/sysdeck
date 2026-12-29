@@ -173,7 +173,6 @@ func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 	mux.Handle("GET /api/system/update/check", requireAuth(http.HandlerFunc(updater.HandleCheck)))
 	mux.Handle("POST /api/system/update/apply", requireAuth(http.HandlerFunc(updater.HandleApply)))
 	mux.Handle("GET /api/plugins", requireAuth(http.HandlerFunc(plugins.HandleList)))
-	mux.Handle("GET /plugins/{id}/", requireAuth(http.HandlerFunc(plugins.HandleAsset)))
 	mux.Handle("GET /plugins/{id}/{rest...}", requireAuth(http.HandlerFunc(plugins.HandleAsset)))
 	mux.Handle("/api/plugins/{id}/sock/{rest...}", requireAuth(http.HandlerFunc(plugins.HandleSocketProxy)))
 	mux.Handle("/api/plugins/{id}/kube/{rest...}", requireAuth(http.HandlerFunc(plugins.HandleKubeProxy)))

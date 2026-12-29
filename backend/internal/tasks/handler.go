@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -95,7 +96,7 @@ func HandleList(w http.ResponseWriter, r *http.Request) {
 				continue
 			}
 			crons = append(crons, CronJob{
-				ID:       "user-" + string(rune('0'+idx%10)) + "-" + trimmed,
+				ID:       "user-" + strconv.Itoa(idx) + "-" + trimmed,
 				Schedule: sched,
 				Command:  cmd,
 				Source:   "crontab (" + user.Username + ")",

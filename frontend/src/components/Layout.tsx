@@ -14,6 +14,7 @@ import {
   KeyRound,
   Lock,
   LogOut,
+  Menu,
   Network,
   Puzzle,
   RefreshCw,
@@ -25,6 +26,7 @@ import {
   Terminal,
   User,
   Users,
+  X,
 } from "lucide-react";
 import CommandPalette from "./CommandPalette";
 import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
@@ -70,8 +72,6 @@ interface PluginItem {
   section: string;
 }
 
-const allNavItems = navGroups.flatMap((g) => g.items);
-
 export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
   const location = useLocation();
   const navigate = useNavigate();
@@ -85,6 +85,7 @@ export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
   const [plugins, setPlugins] = useState<PluginItem[]>([]);
   const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   const checkUpdates = (force = false) => {
     fetch(`/api/system/update/check${force ? "?force=1" : ""}`)
@@ -168,7 +169,7 @@ export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
   };
 
   const globalMenuItems: ContextMenuItem[] = [
-    ...allNavItems.map((item) => ({
+    ...combinedNavItems.map((item) => ({
       label: item.label,
       icon: item.icon,
       onClick: () => navigate(item.to),
@@ -187,19 +188,12 @@ export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
     },
   ];
 
-  return (
-    <div
-      className="flex h-screen gap-4 overflow-hidden p-4"
-      onContextMenu={(e) => {
-        if (isEditableTarget(e.target)) return;
-        e.preventDefault();
-        setGlobalMenu({ x: e.clientX, y: e.clientY });
-      }}
-    >
-      <aside className="liquid-glass flex h-full w-64 shrink-0 flex-col justify-between overflow-y-auto rounded-2xl p-4">
-        <div className="space-y-6">
-          {/* Brand Header */}
-          <div className="flex items-center gap-3 px-2 pt-1">
+  const sidebarBody = (
+    <>
+      <div className="space-y-6">
+        {/* Brand Header */}
+        <div className="flex items-center justify-between gap-2 px-2 pt-1">
+          <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-brand/45 bg-brand/20 text-brand shadow-[inset_0_1px_0_rgba(255,255,255,0.3)]">
               <Server className="h-5 w-5" />
             </div>
@@ -210,111 +204,160 @@ export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
               </div>
             </div>
           </div>
-
-          {/* Grouped Navigation */}
-          <nav className="space-y-5">
-            {dynamicGroups.map((group) => (
-              <div key={group.title} className="space-y-1.5">
-                <div className="px-3 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                  {group.title}
-                </div>
-                <div className="flex flex-col gap-1">
-                  {group.items.map(({ to, label, icon: Icon }) => (
-                    <NavLink
-                      key={to}
-                      to={to}
-                      end={to === "/"}
-                      className={({ isActive }) =>
-                        `group relative flex items-center gap-3.5 rounded-xl px-3.5 py-2.5 text-[15px] font-medium transition ${
-                          isActive
-                            ? "liquid-btn-active font-semibold"
-                            : "border border-transparent text-zinc-400 hover:bg-white/[0.06] hover:text-white"
-                        }`
-                      }
-                    >
-                      {({ isActive }) => (
-                        <>
-                          {isActive && (
-                            <span className="absolute left-1.5 h-5 w-1 rounded-full bg-brand" />
-                          )}
-                          <Icon
-                            className={`h-[18px] w-[18px] shrink-0 transition ${
-                              isActive ? "text-brand" : "text-zinc-400 group-hover:text-zinc-200"
-                            }`}
-                          />
-                          <span className="truncate">{label}</span>
-                        </>
-                      )}
-                    </NavLink>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </nav>
-        </div>
-
-        {/* User Footer Card */}
-        <div className="flex items-center justify-between gap-2 rounded-2xl border border-white/10 bg-white/[0.035] px-3.5 py-3">
-          <div className="flex min-w-0 items-center gap-3">
-            <div
-              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
-                user.is_admin
-                  ? "border-brand/40 bg-brand/15 text-brand"
-                  : "border-white/15 bg-white/10 text-zinc-200"
-              }`}
-            >
-              <User className="h-4 w-4" />
-            </div>
-            <div className="min-w-0">
-              <div className="truncate text-[15px] font-semibold text-white">
-                {user.username}
-              </div>
-              <div className="text-[11px] text-zinc-400">
-                {user.is_admin ? "Administrator" : "Standard User"}
-              </div>
-            </div>
-          </div>
           <button
-            onClick={onLogout}
-            title="Sign Out"
-            aria-label="Sign Out"
-            className="rounded-xl border border-white/10 bg-white/[0.05] p-2 text-zinc-300 transition hover:bg-white/15 hover:text-white"
+            type="button"
+            onClick={() => setMobileNavOpen(false)}
+            className="rounded-xl p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white lg:hidden"
+            aria-label="Close navigation"
           >
-            <LogOut className="h-4 w-4" />
+            <X className="h-5 w-5" />
           </button>
         </div>
+
+        {/* Grouped Navigation */}
+        <nav className="space-y-5">
+          {dynamicGroups.map((group) => (
+            <div key={group.title} className="space-y-1.5">
+              <div className="px-3 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                {group.title}
+              </div>
+              <div className="flex flex-col gap-1">
+                {group.items.map(({ to, label, icon: Icon }) => (
+                  <NavLink
+                    key={to}
+                    to={to}
+                    end={to === "/"}
+                    onClick={() => setMobileNavOpen(false)}
+                    className={({ isActive }) =>
+                      `group relative flex items-center gap-3.5 rounded-xl px-3.5 py-2.5 text-[15px] font-medium transition ${
+                        isActive
+                          ? "liquid-btn-active font-semibold"
+                          : "border border-transparent text-zinc-400 hover:bg-white/[0.06] hover:text-white"
+                      }`
+                    }
+                  >
+                    {({ isActive }) => (
+                      <>
+                        {isActive && (
+                          <span className="absolute left-1.5 h-5 w-1 rounded-full bg-brand" />
+                        )}
+                        <Icon
+                          className={`h-[18px] w-[18px] shrink-0 transition ${
+                            isActive ? "text-brand" : "text-zinc-400 group-hover:text-zinc-200"
+                          }`}
+                        />
+                        <span className="truncate">{label}</span>
+                      </>
+                    )}
+                  </NavLink>
+                ))}
+              </div>
+            </div>
+          ))}
+        </nav>
+      </div>
+
+      {/* User Footer Card */}
+      <div className="mt-4 flex items-center justify-between gap-2 rounded-2xl border border-white/10 bg-white/[0.035] px-3.5 py-3">
+        <div className="flex min-w-0 items-center gap-3">
+          <div
+            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
+              user.is_admin
+                ? "border-brand/40 bg-brand/15 text-brand"
+                : "border-white/15 bg-white/10 text-zinc-200"
+            }`}
+          >
+            <User className="h-4 w-4" />
+          </div>
+          <div className="min-w-0">
+            <div className="truncate text-[15px] font-semibold text-white">
+              {user.username}
+            </div>
+            <div className="text-[11px] text-zinc-400">
+              {user.is_admin ? "Administrator" : "Standard User"}
+            </div>
+          </div>
+        </div>
+        <button
+          onClick={onLogout}
+          title="Sign Out"
+          aria-label="Sign Out"
+          className="rounded-xl border border-white/10 bg-white/[0.05] p-2 text-zinc-300 transition hover:bg-white/15 hover:text-white"
+        >
+          <LogOut className="h-4 w-4" />
+        </button>
+      </div>
+    </>
+  );
+
+  return (
+    <div
+      className="flex h-screen gap-2 overflow-hidden p-2 sm:gap-4 sm:p-4"
+      onContextMenu={(e) => {
+        if (isEditableTarget(e.target)) return;
+        e.preventDefault();
+        setGlobalMenu({ x: e.clientX, y: e.clientY });
+      }}
+    >
+      {/* Desktop Fixed Sidebar */}
+      <aside className="liquid-glass hidden h-full w-64 shrink-0 flex-col justify-between overflow-y-auto rounded-2xl p-4 lg:flex">
+        {sidebarBody}
       </aside>
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
+      {/* Mobile / Tablet Slide-Over Sidebar */}
+      {mobileNavOpen && (
+        <div
+          className="fixed inset-0 z-50 flex bg-black/65 p-2 backdrop-blur-sm lg:hidden"
+          onClick={() => setMobileNavOpen(false)}
+        >
+          <aside
+            className="liquid-glass flex h-full w-72 max-w-[85vw] flex-col justify-between overflow-y-auto rounded-2xl p-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {sidebarBody}
+          </aside>
+        </div>
+      )}
+
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2 sm:gap-3">
         {/* Top Navbar with Administrative (sudo) Elevation */}
-        <header className="liquid-glass flex items-center justify-between rounded-2xl px-5 py-3">
-          <div className="flex items-center gap-2.5">
-            <activeNav.icon className="h-4 w-4 text-brand" />
-            <span className="text-sm font-semibold text-white">
+        <header className="liquid-glass flex items-center justify-between gap-2 rounded-2xl px-3 py-2.5 sm:px-5 sm:py-3">
+          <div className="flex min-w-0 items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setMobileNavOpen(true)}
+              className="rounded-xl border border-white/10 bg-white/[0.05] p-1.5 text-zinc-200 hover:bg-white/10 lg:hidden"
+              aria-label="Open navigation"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            <activeNav.icon className="h-4 w-4 shrink-0 text-brand" />
+            <span className="truncate text-sm font-semibold text-white">
               {activeNav.label}
             </span>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             {updateInfo?.update_available && (
               <button
                 type="button"
                 onClick={() => setShowUpdateModal(true)}
-                className="flex items-center gap-1.5 rounded-xl border border-brand/45 bg-brand/20 px-3 py-1.5 text-xs font-semibold text-brand transition hover:bg-brand/30"
+                className="flex items-center gap-1.5 rounded-xl border border-brand/45 bg-brand/20 px-2.5 py-1.5 text-xs font-semibold text-brand transition hover:bg-brand/30 sm:px-3"
               >
                 <ArrowUpCircle className="h-3.5 w-3.5" />
-                <span>Update v{updateInfo.latest_version}</span>
+                <span className="hidden sm:inline">Update</span> v{updateInfo.latest_version}
               </button>
             )}
 
             <button
               type="button"
               onClick={() => setPaletteOpen(true)}
-              className="hidden items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs text-zinc-400 transition hover:bg-white/10 hover:text-white md:flex"
+              title="Quick Jump (Ctrl+K)"
+              className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] p-2 text-xs text-zinc-400 transition hover:bg-white/10 hover:text-white md:px-3 md:py-1.5"
             >
               <Search className="h-3.5 w-3.5" />
-              <span>Quick Jump</span>
-              <kbd className="rounded border border-white/15 bg-black/40 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+              <span className="hidden md:inline">Quick Jump</span>
+              <kbd className="hidden rounded border border-white/15 bg-black/40 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400 md:inline">
                 Ctrl+K
               </kbd>
             </button>

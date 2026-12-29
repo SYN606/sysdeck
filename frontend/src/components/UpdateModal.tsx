@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowUpCircle, ExternalLink, RefreshCw } from "lucide-react";
 import Modal from "./Modal";
 
@@ -25,6 +25,15 @@ export default function UpdateModal({ info, isAdmin, onRefresh, onClose }: Updat
   const [updating, setUpdating] = useState(false);
   const [statusMsg, setStatusMsg] = useState("");
   const [error, setError] = useState("");
+  const pollRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (pollRef.current !== null) {
+        window.clearInterval(pollRef.current);
+      }
+    };
+  }, []);
 
   const handleApply = async () => {
     setUpdating(true);
@@ -40,9 +49,15 @@ export default function UpdateModal({ info, isAdmin, onRefresh, onClose }: Updat
       }
       setStatusMsg("Restarting SysDeck... Waiting for new version to respond.");
       const startedAt = Date.now();
-      const poll = window.setInterval(async () => {
+      if (pollRef.current !== null) {
+        window.clearInterval(pollRef.current);
+      }
+      pollRef.current = window.setInterval(async () => {
         if (Date.now() - startedAt > 45000) {
-          window.clearInterval(poll);
+          if (pollRef.current !== null) {
+            window.clearInterval(pollRef.current);
+            pollRef.current = null;
+          }
           setError("Restart timed out. Reload the page manually.");
           setUpdating(false);
           return;
@@ -50,7 +65,10 @@ export default function UpdateModal({ info, isAdmin, onRefresh, onClose }: Updat
         try {
           const r = await fetch("/api/auth/host", { cache: "no-store" });
           if (r.ok) {
-            window.clearInterval(poll);
+            if (pollRef.current !== null) {
+              window.clearInterval(pollRef.current);
+              pollRef.current = null;
+            }
             window.location.reload();
           }
         } catch {

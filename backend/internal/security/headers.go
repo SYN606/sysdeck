@@ -13,9 +13,11 @@ func HeadersMiddleware(next http.Handler) http.Handler {
 		isPlugin := strings.HasPrefix(r.URL.Path, "/plugins/")
 		frameOpt := "DENY"
 		frameAncestors := "'none'"
+		scriptSrc := "script-src 'self'; "
 		if isPlugin {
 			frameOpt = "SAMEORIGIN"
 			frameAncestors = "'self'"
+			scriptSrc = "script-src 'self' 'unsafe-inline'; "
 		}
 		h.Set("X-Frame-Options", frameOpt)
 		h.Set("X-Content-Type-Options", "nosniff")
@@ -23,7 +25,7 @@ func HeadersMiddleware(next http.Handler) http.Handler {
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		h.Set("Content-Security-Policy",
 			"default-src 'self'; "+
-				"script-src 'self' 'unsafe-inline'; "+
+				scriptSrc+
 				"style-src 'self' 'unsafe-inline'; "+
 				"img-src 'self' data: blob:; "+
 				"font-src 'self' data:; "+

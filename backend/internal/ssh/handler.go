@@ -329,5 +329,9 @@ func HandleUpdateConfig(w http.ResponseWriter, r *http.Request) {
 	for _, unit := range []string{"ssh", "sshd"} {
 		_, _ = cmdexec.CombinedOutput(ctx, 10*time.Second, "systemctl", "reload", unit)
 	}
-	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "updated"})
+	resp := map[string]string{"status": "updated"}
+	if mainCfg, err := os.ReadFile("/etc/ssh/sshd_config"); err == nil && !strings.Contains(string(mainCfg), "sshd_config.d") {
+		resp["warning"] = "/etc/ssh/sshd_config may not include /etc/ssh/sshd_config.d/*.conf; verify Include directive"
+	}
+	httputil.WriteJSON(w, http.StatusOK, resp)
 }

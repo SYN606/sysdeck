@@ -1,4 +1,4 @@
-import { useState, type MutableRefObject } from "react";
+import { useState, type CSSProperties, type MutableRefObject } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -78,11 +78,11 @@ export default function ServiceDetailPanel({
 
   return (
     <aside
-      style={panelFullscreen ? undefined : { width: panelWidth }}
+      style={panelFullscreen ? undefined : ({ ["--panel-w"]: `${panelWidth}px` } as CSSProperties)}
       className={
         panelFullscreen
-          ? "fixed inset-4 z-40 flex flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#07070a]/95 shadow-2xl backdrop-blur-xl"
-          : "relative flex min-h-0 shrink-0 flex-col bg-[#07070a]/90"
+          ? "fixed inset-2 z-40 flex flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#07070a]/95 shadow-2xl backdrop-blur-xl sm:inset-4"
+          : "max-lg:fixed max-lg:inset-2 max-lg:z-40 max-lg:rounded-2xl max-lg:border max-lg:border-white/15 max-lg:shadow-2xl relative flex min-h-0 shrink-0 flex-col bg-[#07070a]/95 lg:w-[var(--panel-w)] lg:bg-[#07070a]/90"
       }
     >
       {!panelFullscreen && (

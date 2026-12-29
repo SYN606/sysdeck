@@ -60,6 +60,56 @@ func pluginSearchDirs(homeDir string) []string {
 	return dirs
 }
 
+func loadPluginDir(pluginDir, fallbackID string) (discoveredPlugin, bool) {
+	raw, err := os.ReadFile(filepath.Join(pluginDir, "manifest.json"))
+	if err != nil {
+		return discoveredPlugin{}, false
+	}
+	var m Manifest
+	if err := json.Unmarshal(raw, &m); err != nil {
+		return discoveredPlugin{}, false
+	}
+	if m.ID == "" {
+		m.ID = fallbackID
+	}
+	if !validPluginIDRe.MatchString(m.ID) || strings.TrimSpace(m.Name) == "" {
+		return discoveredPlugin{}, false
+	}
+	if m.Entry == "" {
+		m.Entry = "index.html"
+	}
+	if strings.Contains(m.Entry, "..") || filepath.IsAbs(m.Entry) {
+		return discoveredPlugin{}, false
+	}
+	if m.Section == "" {
+		m.Section = "Extensions"
+	}
+	if m.Icon == "" {
+		m.Icon = "puzzle"
+	}
+	if m.RequiresBin != "" {
+		if _, err := exec.LookPath(m.RequiresBin); err != nil {
+			return discoveredPlugin{}, false
+		}
+	}
+	return discoveredPlugin{manifest: m, dir: pluginDir}, true
+}
+
+func findPlugin(homeDir, id string) (discoveredPlugin, bool) {
+	if !validPluginIDRe.MatchString(id) {
+		return discoveredPlugin{}, false
+	}
+	var match discoveredPlugin
+	var ok bool
+	for _, root := range pluginSearchDirs(homeDir) {
+		if p, found := loadPluginDir(filepath.Join(root, id), id); found {
+			match = p
+			ok = true
+		}
+	}
+	return match, ok
+}
+
 func discover(homeDir string) map[string]discoveredPlugin {
 	found := make(map[string]discoveredPlugin)
 	for _, root := range pluginSearchDirs(homeDir) {
@@ -71,39 +121,9 @@ func discover(homeDir string) map[string]discoveredPlugin {
 			if !e.IsDir() {
 				continue
 			}
-			pluginDir := filepath.Join(root, e.Name())
-			raw, err := os.ReadFile(filepath.Join(pluginDir, "manifest.json"))
-			if err != nil {
-				continue
+			if p, ok := loadPluginDir(filepath.Join(root, e.Name()), e.Name()); ok {
+				found[p.manifest.ID] = p
 			}
-			var m Manifest
-			if err := json.Unmarshal(raw, &m); err != nil {
-				continue
-			}
-			if m.ID == "" {
-				m.ID = e.Name()
-			}
-			if !validPluginIDRe.MatchString(m.ID) || strings.TrimSpace(m.Name) == "" {
-				continue
-			}
-			if m.Entry == "" {
-				m.Entry = "index.html"
-			}
-			if strings.Contains(m.Entry, "..") || filepath.IsAbs(m.Entry) {
-				continue
-			}
-			if m.Section == "" {
-				m.Section = "Extensions"
-			}
-			if m.Icon == "" {
-				m.Icon = "puzzle"
-			}
-			if m.RequiresBin != "" {
-				if _, err := exec.LookPath(m.RequiresBin); err != nil {
-					continue
-				}
-			}
-			found[m.ID] = discoveredPlugin{manifest: m, dir: pluginDir}
 		}
 	}
 	return found
@@ -137,11 +157,7 @@ func HandleList(w http.ResponseWriter, r *http.Request) {
 func HandleAsset(w http.ResponseWriter, r *http.Request) {
 	user, _ := auth.UserFromContext(r.Context())
 	id := r.PathValue("id")
-	if !validPluginIDRe.MatchString(id) {
-		http.NotFound(w, r)
-		return
-	}
-	p, ok := discover(user.HomeDir)[id]
+	p, ok := findPlugin(user.HomeDir, id)
 	if !ok {
 		http.NotFound(w, r)
 		return
@@ -181,7 +197,7 @@ func HandleSocketProxy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	id := r.PathValue("id")
-	p, ok := discover(user.HomeDir)[id]
+	p, ok := findPlugin(user.HomeDir, id)
 	if !ok || p.manifest.UnixSocket == "" {
 		http.NotFound(w, r)
 		return
@@ -293,7 +309,7 @@ func HandleKubeProxy(w http.ResponseWriter, r *http.Request) {
 	}
 
 	id := r.PathValue("id")
-	p, ok := discover(user.HomeDir)[id]
+	p, ok := findPlugin(user.HomeDir, id)
 	if !ok || !p.manifest.KubeProxy {
 		http.NotFound(w, r)
 		return
