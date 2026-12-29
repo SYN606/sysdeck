@@ -104,7 +104,7 @@ Version:        $VERSION
 Release:        1%{?dist}
 Summary:        Lightweight Linux administration web console
 License:        Apache-2.0
-URL:            https://github.com/SYN606/sysdesk
+URL:            https://github.com/SYN606/sysdeck
 Requires:       pam
 
 %description

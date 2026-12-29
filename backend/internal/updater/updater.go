@@ -25,7 +25,7 @@ import (
 )
 
 const (
-	githubLatestURL = "https://api.github.com/repos/SYN606/sysdesk/releases/latest"
+	githubLatestURL = "https://api.github.com/repos/SYN606/sysdeck/releases/latest"
 	cacheTTL        = 30 * time.Minute
 )
 
