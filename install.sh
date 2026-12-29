@@ -12,7 +12,6 @@ INSTALL_DEPS=0
 NO_BUILD=0
 UNINSTALL=0
 ENABLE_SERVICE=1
-ENABLE_TAILSCALE=0
 
 usage() {
   cat <<EOF
@@ -22,7 +21,6 @@ Options:
   --deps         Install distro build prerequisites (go, gcc, libpam-dev, bun)
   --no-build     Skip building bin/sysdeck (install existing binary)
   --no-enable    Install files without enabling/starting systemd service
-  --tailscale    Configure persistent 'tailscale serve --bg https+insecure://127.0.0.1:9090'
   --uninstall    Stop service and remove SysDeck binary, PAM config, and unit file
   -h, --help     Show this help message
 EOF
@@ -33,7 +31,6 @@ for arg in "$@"; do
     --deps)      INSTALL_DEPS=1 ;;
     --no-build)  NO_BUILD=1 ;;
     --no-enable) ENABLE_SERVICE=0 ;;
-    --tailscale) ENABLE_TAILSCALE=1 ;;
     --uninstall) UNINSTALL=1 ;;
     -h|--help)   usage; exit 0 ;;
     *) echo "Unknown option: $arg" >&2; usage; exit 1 ;;
@@ -157,16 +154,7 @@ mkdir -p "$PLUGINS_DIR"
 if [ "$ENABLE_SERVICE" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
   systemctl daemon-reload
   systemctl enable --now sysdeck
-  echo "✓ SysDeck installed and running on https://0.0.0.0:9090 (systemctl status sysdeck)"
+  echo "✓ SysDeck installed and running on https://127.0.0.1:9090 (systemctl status sysdeck)"
 else
   echo "✓ SysDeck installed to $BIN_DST"
-fi
-
-if [ "$ENABLE_TAILSCALE" -eq 1 ]; then
-  if command -v tailscale >/dev/null 2>&1; then
-    tailscale serve --bg https+insecure://127.0.0.1:9090
-    echo "✓ Tailscale Serve configured (persists across reboots)"
-  else
-    echo "Warning: 'tailscale' CLI not found; skipping Tailscale Serve setup." >&2
-  fi
 fi
