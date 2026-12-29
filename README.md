@@ -56,35 +56,6 @@ To uninstall later: `sudo ./install.sh --uninstall`.
 # Outputs dist/sysdeck_<version>_<arch>.deb and dist/sysdeck-<version>-1.<arch>.rpm
 ```
 
-### 3. Serving Over LAN + Tailscale (HTTPS + Reboot Persistence)
-The `systemd` unit (`deploy/systemd/sysdeck.service` and `.deb`/`.rpm` packages) runs SysDeck with `--listen :9090 --tls-self-signed` so LAN access works over `https://<local-ip>:9090` and survives reboots.
-
-#### Debian / Ubuntu
-```bash
-# Install via .deb or install.sh with Tailscale Serve:
-sudo apt install -y ./dist/sysdeck_*.deb
-# OR: sudo ./install.sh --deps --tailscale
-
-# Enable persistent Tailscale HTTPS proxy (if not passed --tailscale):
-sudo tailscale serve --bg https+insecure://127.0.0.1:9090
-
-# Allow port 9090 on LAN if ufw/firewalld is enabled:
-sudo ufw allow 9090/tcp   # or: sudo firewall-cmd --add-port=9090/tcp --permanent && sudo firewall-cmd --reload
-```
-
-#### RHEL / Fedora / Rocky / AlmaLinux
-```bash
-# Install via .rpm or install.sh with Tailscale Serve:
-sudo dnf install -y ./dist/sysdeck-*.rpm
-# OR: sudo ./install.sh --deps --tailscale
-
-# Enable persistent Tailscale HTTPS proxy (if not passed --tailscale):
-sudo tailscale serve --bg https+insecure://127.0.0.1:9090
-
-# Allow port 9090 on LAN in firewalld:
-sudo firewall-cmd --add-port=9090/tcp --permanent && sudo firewall-cmd --reload
-```
-
 ## Contributing
 See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, code conventions, and pull request guidelines.
 
