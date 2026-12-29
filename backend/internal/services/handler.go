@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -168,7 +169,89 @@ func mergeSystemdServices(unitsRaw, unitFilesRaw string) []ServiceInfo {
 	return list
 }
 
-// HandleLogs returns recent journalctl logs and systemctl status for a service.
+type ServiceDetails struct {
+	Description  string   `json:"description"`
+	FragmentPath string   `json:"fragment_path"`
+	ActiveSince  string   `json:"active_since"`
+	MemoryBytes  uint64   `json:"memory_bytes"`
+	MainPID      string   `json:"main_pid"`
+	Tasks        string   `json:"tasks"`
+	Requires     []string `json:"requires"`
+	Wants        []string `json:"wants"`
+	WantedBy     []string `json:"wanted_by"`
+	ConsistsOf   []string `json:"consists_of"`
+	Conflicts    []string `json:"conflicts"`
+	Before       []string `json:"before"`
+	After        []string `json:"after"`
+}
+
+const systemdUnsetUint64 uint64 = ^uint64(0)
+
+func isSystemdUnset(v string) bool {
+	if v == "" || v == "[not set]" {
+		return true
+	}
+	n, err := strconv.ParseUint(v, 10, 64)
+	return err == nil && n == systemdUnsetUint64
+}
+
+func parseSystemctlShow(raw string) ServiceDetails {
+	d := ServiceDetails{
+		Requires:   []string{},
+		Wants:      []string{},
+		WantedBy:   []string{},
+		ConsistsOf: []string{},
+		Conflicts:  []string{},
+		Before:     []string{},
+		After:      []string{},
+	}
+	for _, line := range strings.Split(raw, "\n") {
+		k, v, ok := strings.Cut(strings.TrimSpace(line), "=")
+		if !ok {
+			continue
+		}
+		v = strings.TrimSpace(v)
+		switch k {
+		case "Description":
+			d.Description = v
+		case "FragmentPath":
+			d.FragmentPath = v
+		case "ActiveEnterTimestamp":
+			if v != "" && v != "n/a" {
+				d.ActiveSince = v
+			}
+		case "MemoryCurrent":
+			if n, err := strconv.ParseUint(v, 10, 64); err == nil && n < systemdUnsetUint64 {
+				d.MemoryBytes = n
+			}
+		case "MainPID":
+			if v != "" && v != "0" {
+				d.MainPID = v
+			}
+		case "TasksCurrent":
+			if !isSystemdUnset(v) {
+				d.Tasks = v
+			}
+		case "Requires":
+			d.Requires = strings.Fields(v)
+		case "Wants":
+			d.Wants = strings.Fields(v)
+		case "WantedBy":
+			d.WantedBy = strings.Fields(v)
+		case "ConsistsOf":
+			d.ConsistsOf = strings.Fields(v)
+		case "Conflicts":
+			d.Conflicts = strings.Fields(v)
+		case "Before":
+			d.Before = strings.Fields(v)
+		case "After":
+			d.After = strings.Fields(v)
+		}
+	}
+	return d
+}
+
+// HandleLogs returns structured unit details, systemctl status, and recent journalctl logs.
 func HandleLogs(w http.ResponseWriter, r *http.Request) {
 	name := strings.TrimSpace(r.URL.Query().Get("name"))
 	if !validServiceRe.MatchString(name) {
@@ -177,13 +260,19 @@ func HandleLogs(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
+	showOut, _ := cmdexec.Output(
+		ctx, 5*time.Second,
+		"systemctl", "show", name, "--no-pager",
+		"-p", "Description,FragmentPath,ActiveEnterTimestamp,MemoryCurrent,MainPID,TasksCurrent,Requires,Wants,WantedBy,ConsistsOf,Conflicts,Before,After",
+	)
 	statusOut, _ := cmdexec.CombinedOutput(ctx, 5*time.Second, "systemctl", "status", name, "--no-pager", "-n", "0")
 	logsOut, _ := cmdexec.CombinedOutput(ctx, 5*time.Second, "journalctl", "-u", name, "-n", "80", "--no-pager")
 
-	httputil.WriteJSON(w, http.StatusOK, map[string]string{
-		"name":   name,
-		"status": strings.TrimSpace(string(statusOut)),
-		"logs":   strings.TrimSpace(string(logsOut)),
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+		"name":    name,
+		"details": parseSystemctlShow(string(showOut)),
+		"status":  strings.TrimSpace(string(statusOut)),
+		"logs":    strings.TrimSpace(string(logsOut)),
 	})
 }
 
@@ -285,6 +374,20 @@ func buildUnitFileContent(req createServiceRequest, unitName string) string {
 	return b.String()
 }
 
+func validateServiceSpec(req createServiceRequest) string {
+	execStart := strings.TrimSpace(req.ExecStart)
+	if execStart == "" || hasControlNewlines(execStart) {
+		return "ExecStart command is required and must be a single line"
+	}
+	if hasControlNewlines(req.Description) || hasControlNewlines(req.WorkingDirectory) || hasControlNewlines(req.After) {
+		return "unit fields must not contain newlines"
+	}
+	if u := strings.TrimSpace(req.User); u != "" && !validUserRe.MatchString(u) {
+		return "invalid Linux username"
+	}
+	return ""
+}
+
 // HandleCreate writes a new custom systemd unit in /etc/systemd/system and reloads systemd.
 func HandleCreate(w http.ResponseWriter, r *http.Request) {
 	if _, ok := auth.RequireAdmin(w, r, true); !ok {
@@ -302,17 +405,8 @@ func HandleCreate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid service name (use letters, numbers, '.', '_', '-')", http.StatusBadRequest)
 		return
 	}
-	execStart := strings.TrimSpace(req.ExecStart)
-	if execStart == "" || hasControlNewlines(execStart) {
-		http.Error(w, "ExecStart command is required and must be a single line", http.StatusBadRequest)
-		return
-	}
-	if hasControlNewlines(req.Description) || hasControlNewlines(req.WorkingDirectory) || hasControlNewlines(req.After) {
-		http.Error(w, "unit fields must not contain newlines", http.StatusBadRequest)
-		return
-	}
-	if u := strings.TrimSpace(req.User); u != "" && !validUserRe.MatchString(u) {
-		http.Error(w, "invalid Linux username", http.StatusBadRequest)
+	if errMsg := validateServiceSpec(req); errMsg != "" {
+		http.Error(w, errMsg, http.StatusBadRequest)
 		return
 	}
 
@@ -436,17 +530,8 @@ func HandleUpdate(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "custom service unit not found", http.StatusNotFound)
 		return
 	}
-	execStart := strings.TrimSpace(req.ExecStart)
-	if execStart == "" || hasControlNewlines(execStart) {
-		http.Error(w, "ExecStart command is required and must be a single line", http.StatusBadRequest)
-		return
-	}
-	if hasControlNewlines(req.Description) || hasControlNewlines(req.WorkingDirectory) || hasControlNewlines(req.After) {
-		http.Error(w, "unit fields must not contain newlines", http.StatusBadRequest)
-		return
-	}
-	if u := strings.TrimSpace(req.User); u != "" && !validUserRe.MatchString(u) {
-		http.Error(w, "invalid Linux username", http.StatusBadRequest)
+	if errMsg := validateServiceSpec(req); errMsg != "" {
+		http.Error(w, errMsg, http.StatusBadRequest)
 		return
 	}
 
@@ -487,8 +572,13 @@ func HandleDelete(w http.ResponseWriter, r *http.Request) {
 	}
 
 	ctx := r.Context()
-	_, _ = cmdexec.CombinedOutput(ctx, 15*time.Second, "systemctl", "stop", name)
-	_, _ = cmdexec.CombinedOutput(ctx, 15*time.Second, "systemctl", "disable", name)
+	var warnings []string
+	if stopOut, err := cmdexec.CombinedOutput(ctx, 15*time.Second, "systemctl", "stop", name); err != nil {
+		warnings = append(warnings, "stop: "+strings.TrimSpace(string(stopOut)))
+	}
+	if disOut, err := cmdexec.CombinedOutput(ctx, 15*time.Second, "systemctl", "disable", name); err != nil {
+		warnings = append(warnings, "disable: "+strings.TrimSpace(string(disOut)))
+	}
 
 	unitPath := filepath.Join("/etc/systemd/system", name)
 	if err := os.Remove(unitPath); err != nil {
@@ -496,7 +586,11 @@ func HandleDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	_, _ = cmdexec.CombinedOutput(ctx, 15*time.Second, "systemctl", "daemon-reload")
-	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+	resp := map[string]string{"status": "deleted"}
+	if len(warnings) > 0 {
+		resp["warning"] = strings.Join(warnings, "; ")
+	}
+	httputil.WriteJSON(w, http.StatusOK, resp)
 }
 
 // HandleValidate checks service name availability, working directory existence, and executable permissions.

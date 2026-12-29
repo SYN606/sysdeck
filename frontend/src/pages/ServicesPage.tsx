@@ -1,13 +1,11 @@
 import { lazy, Suspense, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   AlertTriangle,
   ArrowDownAZ,
   ArrowUpAZ,
   Cog,
   Copy,
-  Maximize2,
-  Minimize2,
-  Minus,
   Pencil,
   Play,
   Plus,
@@ -20,23 +18,14 @@ import {
 } from "lucide-react";
 import ConfirmModal from "../components/ConfirmModal";
 import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
+import ServiceDetailPanel from "../components/services/ServiceDetailPanel";
+import type { ServiceDetails, ServiceItem } from "../components/services/types";
 import ToggleSwitch from "../components/ToggleSwitch";
 import { isEditableTarget } from "../utils/contextMenu";
 import { getCookie, setCookie } from "../utils/cookies";
 import type { UserIdentity } from "../types";
 
 const CreateServiceModal = lazy(() => import("../components/services/CreateServiceModal"));
-
-interface ServiceItem {
-  name: string;
-  load_state: string;
-  active_state: string;
-  sub_state: string;
-  enabled: string;
-  autostart: boolean;
-  is_custom?: boolean;
-  description: string;
-}
 
 type FilterTab = "all" | "running" | "stopped" | "failed" | "autostart" | "disabled";
 type SortKey = "name" | "status" | "autostart";
@@ -55,6 +44,7 @@ const STATUS_RANK: Record<string, number> = {
 };
 
 export default function ServicesPage({ currentUser }: ServicesPageProps) {
+  const navigate = useNavigate();
   const [available, setAvailable] = useState(true);
   const [reason, setReason] = useState("");
   const [services, setServices] = useState<ServiceItem[]>([]);
@@ -78,7 +68,11 @@ export default function ServicesPage({ currentUser }: ServicesPageProps) {
 
   // Interactive right-side details / logs panel
   const [selectedService, setSelectedService] = useState<ServiceItem | null>(null);
-  const [serviceLogs, setServiceLogs] = useState<{ status: string; logs: string } | null>(null);
+  const [serviceLogs, setServiceLogs] = useState<{
+    details?: ServiceDetails;
+    status: string;
+    logs: string;
+  } | null>(null);
   const [logsError, setLogsError] = useState("");
   const [loadingLogs, setLoadingLogs] = useState(false);
   const [logFilter, setLogFilter] = useState("");
@@ -191,7 +185,11 @@ export default function ServicesPage({ currentUser }: ServicesPageProps) {
         return;
       }
       const data = await res.json();
-      setServiceLogs({ status: data.status ?? "", logs: data.logs ?? "" });
+      setServiceLogs({
+        details: data.details,
+        status: data.status ?? "",
+        logs: data.logs ?? "",
+      });
     } catch (err) {
       if ((err as Error).name !== "AbortError") {
         setLogsError(err instanceof Error ? err.message : "Failed to load service logs");
@@ -676,251 +674,44 @@ export default function ServicesPage({ currentUser }: ServicesPageProps) {
 
         {/* Interactive Resizable & Fullscreen Service Details Drawer */}
         {selectedService && (
-          <aside
-            style={panelFullscreen ? undefined : { width: panelWidth }}
-            className={
-              panelFullscreen
-                ? "fixed inset-4 z-40 flex flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#07070a]/95 shadow-2xl backdrop-blur-xl"
-                : "relative flex min-h-0 shrink-0 flex-col bg-[#07070a]/90"
-            }
-          >
-            {!panelFullscreen && (
-              <div
-                onMouseDown={() => {
-                  draggingRef.current = true;
-                }}
-                title="Drag horizontally to resize panel"
-                className="absolute top-0 bottom-0 left-0 z-20 flex w-1.5 cursor-col-resize items-center justify-center bg-transparent transition hover:bg-brand/45"
-              >
-                <div className="h-10 w-0.5 rounded-full bg-white/20" />
-              </div>
-            )}
-
-            {/* Header */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-white/[0.03] px-4 py-2.5">
-              <div className="min-w-0 pl-1">
-                <div className="truncate font-mono text-sm font-semibold text-white">
-                  {selectedService.name}
-                </div>
-                <div className="text-xs text-zinc-400">
-                  {selectedService.active_state} ({selectedService.sub_state}) · {selectedService.enabled}
-                  {selectedService.load_state !== "loaded" ? ` · ${selectedService.load_state}` : ""}
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1.5">
-                <div className="flex items-center overflow-hidden rounded-lg border border-white/10 bg-white/[0.04]">
-                  <button
-                    type="button"
-                    onClick={() => setPanelFontSize((s) => Math.max(11, s - 1))}
-                    title="Decrease font size"
-                    className="p-1 text-zinc-300 hover:bg-white/10 hover:text-white"
-                  >
-                    <Minus className="h-3 w-3" />
-                  </button>
-                  <span className="px-1.5 font-mono text-[11px] text-zinc-300">{panelFontSize}px</span>
-                  <button
-                    type="button"
-                    onClick={() => setPanelFontSize((s) => Math.min(20, s + 1))}
-                    title="Increase font size"
-                    className="p-1 text-zinc-300 hover:bg-white/10 hover:text-white"
-                  >
-                    <Plus className="h-3 w-3" />
-                  </button>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => openServiceDetails(selectedService)}
-                  title="Refresh status & logs"
-                  className="rounded-lg border border-white/10 bg-white/[0.04] p-1.5 text-zinc-300 hover:bg-white/10 hover:text-white"
-                >
-                  <RefreshCw className={`h-3.5 w-3.5 ${loadingLogs ? "animate-spin" : ""}`} />
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    const text = [serviceLogs?.status, serviceLogs?.logs].filter(Boolean).join("\n\n");
-                    navigator.clipboard?.writeText(text);
-                    setCopiedLogs(true);
-                    if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
-                    copyTimerRef.current = window.setTimeout(() => setCopiedLogs(false), 1500);
-                  }}
-                  title="Copy status & logs"
-                  className="rounded-lg border border-white/10 bg-white/[0.04] px-2 py-1 text-xs text-zinc-300 hover:bg-white/10 hover:text-white"
-                >
-                  {copiedLogs ? "Copied" : <Copy className="h-3.5 w-3.5" />}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setPanelFullscreen((v) => !v)}
-                  title={panelFullscreen ? "Exit fullscreen (Esc)" : "Fullscreen"}
-                  className="rounded-lg border border-white/10 bg-white/[0.04] p-1.5 text-zinc-300 hover:bg-white/10 hover:text-white"
-                >
-                  {panelFullscreen ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    logsAbortRef.current?.abort();
-                    setPanelFullscreen(false);
-                    setSelectedService(null);
-                  }}
-                  className="rounded-lg p-1.5 text-zinc-400 hover:bg-white/10 hover:text-white"
-                  title="Close panel"
-                >
-                  <X className="h-4 w-4" />
-                </button>
-              </div>
-            </div>
-
-            {/* Interactive Actions + Log Filter Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-white/[0.02] px-4 py-2">
-              {currentUser.is_admin ? (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {selectedService.active_state !== "active" ? (
-                    <button
-                      type="button"
-                      disabled={busyUnit === selectedService.name}
-                      onClick={() => runAction(selectedService.name, "start")}
-                      className="flex items-center gap-1 rounded-lg border border-emerald-400/30 bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-200 hover:bg-emerald-500/25 disabled:opacity-50"
-                    >
-                      <Play className="h-3 w-3" />
-                      Start
-                    </button>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        disabled={busyUnit === selectedService.name}
-                        onClick={() => runAction(selectedService.name, "restart")}
-                        className="flex items-center gap-1 rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1 text-xs font-medium text-zinc-200 hover:bg-white/15 disabled:opacity-50"
-                      >
-                        <RotateCw className="h-3 w-3" />
-                        Restart
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busyUnit === selectedService.name}
-                        onClick={() => runAction(selectedService.name, "reload")}
-                        className="rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1 text-xs font-medium text-zinc-200 hover:bg-white/15 disabled:opacity-50"
-                      >
-                        Reload
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busyUnit === selectedService.name}
-                        onClick={() => runAction(selectedService.name, "stop")}
-                        className="flex items-center gap-1 rounded-lg border border-red-400/30 bg-red-500/15 px-2.5 py-1 text-xs font-medium text-red-200 hover:bg-red-500/25 disabled:opacity-50"
-                      >
-                        <Square className="h-3 w-3" />
-                        Stop
-                      </button>
-                    </>
-                  )}
-                  {(selectedService.enabled === "enabled" ||
-                    selectedService.enabled === "disabled" ||
-                    selectedService.enabled === "enabled-runtime") && (
-                    <button
-                      type="button"
-                      disabled={busyUnit === selectedService.name}
-                      onClick={() =>
-                        runAction(
-                          selectedService.name,
-                          selectedService.autostart ? "disable" : "enable"
-                        )
-                      }
-                      className="rounded-lg border border-white/15 bg-white/[0.05] px-2.5 py-1 text-xs text-zinc-300 hover:bg-white/10 disabled:opacity-50"
-                    >
-                      {selectedService.autostart ? "Disable Autostart" : "Enable Autostart"}
-                    </button>
-                  )}
-                  {selectedService.is_custom && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setEditingService(selectedService)}
-                        className="flex items-center gap-1 rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1 text-xs text-zinc-200 hover:bg-white/15"
-                      >
-                        <Pencil className="h-3 w-3" />
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDelete(selectedService.name)}
-                        className="flex items-center gap-1 rounded-lg border border-red-400/30 bg-red-500/15 px-2.5 py-1 text-xs text-red-200 hover:bg-red-500/25"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                        Delete
-                      </button>
-                    </>
-                  )}
-                </div>
-              ) : (
-                <span className="text-xs text-zinc-500">Upgrade to sudo to control service</span>
-              )}
-
-              <div className="relative">
-                <Search className="pointer-events-none absolute top-2 left-2.5 z-10 h-3.5 w-3.5 text-zinc-500" />
-                <input
-                  value={logFilter}
-                  onChange={(e) => setLogFilter(e.target.value)}
-                  placeholder="Filter logs..."
-                  className="w-40 rounded-lg border border-white/10 bg-black/50 py-1 pr-7 pl-7 text-xs text-white placeholder-zinc-500 outline-none focus:border-brand/70"
-                />
-                {logFilter && (
-                  <button
-                    type="button"
-                    onClick={() => setLogFilter("")}
-                    className="absolute top-1.5 right-1.5 text-zinc-400 hover:text-white"
-                  >
-                    <X className="h-3 w-3" />
-                  </button>
-                )}
-              </div>
-            </div>
-
-            <div
-              style={{
-                fontSize: `${panelFontSize}px`,
-                fontFamily:
-                  '"FiraCode Nerd Font Mono", "FiraCode Nerd Font", "Fira Code", monospace',
-              }}
-              className="min-h-0 flex-1 space-y-3 overflow-auto p-4 leading-relaxed text-zinc-300"
-            >
-              {loadingLogs ? (
-                <div className="text-sm text-zinc-400">Loading service status &amp; logs...</div>
-              ) : logsError ? (
-                <div className="rounded-xl border border-red-400/30 bg-red-500/15 p-3 text-xs text-red-200">
-                  {logsError}
-                </div>
-              ) : (
-                <>
-                  {serviceLogs?.status && (
-                    <div>
-                      <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                        Status
-                      </div>
-                      <pre className="whitespace-pre-wrap rounded-xl border border-white/10 bg-black/50 p-3 text-zinc-200">
-                        {serviceLogs.status}
-                      </pre>
-                    </div>
-                  )}
-                  <div>
-                    <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
-                      Recent Logs
-                    </div>
-                    <pre className="whitespace-pre-wrap rounded-xl border border-white/10 bg-black/50 p-3 text-zinc-300">
-                      {filteredLogText || "No matching journal entries."}
-                    </pre>
-                  </div>
-                </>
-              )}
-            </div>
-          </aside>
+          <ServiceDetailPanel
+            key={selectedService.name}
+            selectedService={selectedService}
+            services={services}
+            isAdmin={currentUser.is_admin}
+            busyUnit={busyUnit}
+            panelWidth={panelWidth}
+            panelFullscreen={panelFullscreen}
+            panelFontSize={panelFontSize}
+            loadingLogs={loadingLogs}
+            logsError={logsError}
+            serviceLogs={serviceLogs}
+            filteredLogText={filteredLogText}
+            logFilter={logFilter}
+            copiedLogs={copiedLogs}
+            draggingRef={draggingRef}
+            onChangeFontSize={setPanelFontSize}
+            onToggleFullscreen={() => setPanelFullscreen((v) => !v)}
+            onRefresh={() => openServiceDetails(selectedService)}
+            onCopyLogs={() => {
+              const text = [serviceLogs?.status, serviceLogs?.logs].filter(Boolean).join("\n\n");
+              navigator.clipboard?.writeText(text);
+              setCopiedLogs(true);
+              if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
+              copyTimerRef.current = window.setTimeout(() => setCopiedLogs(false), 1500);
+            }}
+            onClose={() => {
+              logsAbortRef.current?.abort();
+              setPanelFullscreen(false);
+              setSelectedService(null);
+            }}
+            onRunAction={runAction}
+            onEdit={setEditingService}
+            onRequestDelete={setConfirmDelete}
+            onLogFilterChange={setLogFilter}
+            onSelectRelatedService={openServiceDetails}
+            onViewAllLogs={() => navigate("/logs")}
+          />
         )}
       </div>
 

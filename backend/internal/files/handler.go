@@ -78,6 +78,11 @@ func ensureModifyAllowed(u auth.UserIdentity, targetPath string) error {
 	return errors.New("administrative (sudo) access required to modify files outside your home directory")
 }
 
+// EnsureReadAllowed verifies whether user u may read targetPath when running as root.
+func EnsureReadAllowed(u auth.UserIdentity, targetPath string) error {
+	return ensureReadAllowed(u, targetPath)
+}
+
 // ensureReadAllowed blocks non-admin users from reading paths they lack POSIX permission for when running as root.
 func ensureReadAllowed(u auth.UserIdentity, targetPath string) error {
 	if os.Geteuid() != 0 || u.IsAdmin {

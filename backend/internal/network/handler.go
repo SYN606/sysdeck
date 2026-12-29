@@ -2,10 +2,14 @@ package network
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -13,6 +17,26 @@ import (
 	"github.com/user/sysdeck/internal/cmdexec"
 	"github.com/user/sysdeck/internal/httputil"
 	"github.com/user/sysdeck/internal/metrics"
+)
+
+var (
+	validNetNameRe = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,32}$`)
+	validBondModes = map[string]bool{
+		"balance-rr":    true,
+		"active-backup": true,
+		"balance-xor":   true,
+		"broadcast":     true,
+		"802.3ad":       true,
+		"balance-tlb":   true,
+		"balance-alb":   true,
+	}
+	validTeamRunners = map[string]bool{
+		"roundrobin":   true,
+		"activebackup": true,
+		"loadbalance":  true,
+		"lacp":         true,
+		"broadcast":    true,
+	}
 )
 
 type Device struct {
@@ -71,10 +95,12 @@ func HandleStatus(w http.ResponseWriter, r *http.Request) {
 	devices := readDevices(ctx)
 	connections := readConnections(ctx)
 	wifi := readWifi(ctx)
+	_, teamdErr := exec.LookPath("teamd")
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{
 		"available":        true,
 		"installed":        true,
+		"teamd_available":  teamdErr == nil,
 		"is_ubuntu":        isUbuntu,
 		"netplan_needs_nm": netplanNeedsNM,
 		"devices":          devices,
@@ -445,4 +471,224 @@ func HandleConnectionUpdate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "updated"})
+}
+
+// IfaceStats holds cumulative RX/TX byte counters for an interface.
+type IfaceStats struct {
+	RxBytes uint64 `json:"rx_bytes"`
+	TxBytes uint64 `json:"tx_bytes"`
+}
+
+// HandleStats returns cumulative /proc/net/dev RX/TX bytes for live throughput graphs.
+func HandleStats(w http.ResponseWriter, r *http.Request) {
+	data, err := os.ReadFile("/proc/net/dev")
+	if err != nil {
+		httputil.WriteJSON(w, http.StatusOK, map[string]any{
+			"rx_bytes":     uint64(0),
+			"tx_bytes":     uint64(0),
+			"timestamp_ms": time.Now().UnixMilli(),
+			"interfaces":   map[string]IfaceStats{},
+		})
+		return
+	}
+	totalRx, totalTx, ifaces := parseProcNetDev(string(data))
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+		"rx_bytes":     totalRx,
+		"tx_bytes":     totalTx,
+		"timestamp_ms": time.Now().UnixMilli(),
+		"interfaces":   ifaces,
+	})
+}
+
+func parseProcNetDev(content string) (uint64, uint64, map[string]IfaceStats) {
+	ifaces := make(map[string]IfaceStats)
+	var totalRx, totalTx uint64
+	for _, line := range strings.Split(content, "\n") {
+		name, rest, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		name = strings.TrimSpace(name)
+		if name == "" || name == "lo" {
+			continue
+		}
+		fields := strings.Fields(rest)
+		if len(fields) < 9 {
+			continue
+		}
+		rx, err1 := strconv.ParseUint(fields[0], 10, 64)
+		tx, err2 := strconv.ParseUint(fields[8], 10, 64)
+		if err1 != nil || err2 != nil {
+			continue
+		}
+		ifaces[name] = IfaceStats{RxBytes: rx, TxBytes: tx}
+		totalRx += rx
+		totalTx += tx
+	}
+	return totalRx, totalTx, ifaces
+}
+
+// HandleNetworkLogs returns recent NetworkManager journal lines.
+func HandleNetworkLogs(w http.ResponseWriter, r *http.Request) {
+	out, err := cmdexec.Output(
+		r.Context(), 5*time.Second,
+		"journalctl", "-u", "NetworkManager", "-n", "15", "--no-pager", "-o", "short-iso",
+	)
+	var lines []string
+	if err == nil {
+		for _, l := range strings.Split(string(out), "\n") {
+			if t := strings.TrimSpace(l); t != "" {
+				lines = append(lines, t)
+			}
+		}
+	}
+	if lines == nil {
+		lines = []string{}
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"lines": lines})
+}
+
+func attachBondTeamMembers(ctx context.Context, masterName, slaveType string, interfaces []string) error {
+	for _, rawIface := range interfaces {
+		iface := strings.TrimSpace(rawIface)
+		if !validNetNameRe.MatchString(iface) {
+			continue
+		}
+		slaveName := masterName + "-" + iface
+		if out, err := cmdexec.CombinedOutput(ctx, 15*time.Second,
+			"nmcli", "connection", "add", "type", "ethernet",
+			"slave-type", slaveType, "con-name", slaveName, "ifname", iface, "master", masterName,
+		); err != nil {
+			return fmt.Errorf("%s created, but failed to attach %s: %s", slaveType, iface, strings.TrimSpace(string(out)))
+		}
+	}
+	return nil
+}
+
+func bringUpConnection(ctx context.Context, name string) map[string]string {
+	resp := map[string]string{"status": "created", "name": name}
+	if out, err := cmdexec.CombinedOutput(ctx, 20*time.Second, "nmcli", "connection", "up", name); err != nil {
+		resp["warning"] = strings.TrimSpace(string(out))
+	}
+	return resp
+}
+
+// HandleCreateBond creates an nmcli NIC bond and enslaves the selected interfaces (Admin required).
+func HandleCreateBond(w http.ResponseWriter, r *http.Request) {
+	if _, ok := auth.RequireAdmin(w, r, false); !ok {
+		return
+	}
+	var req struct {
+		Name       string   `json:"name"`
+		Mode       string   `json:"mode"`
+		Primary    string   `json:"primary"`
+		Miimon     int      `json:"miimon"`
+		Interfaces []string `json:"interfaces"`
+	}
+	if err := httputil.DecodeJSON(r, &req); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	mode := strings.TrimSpace(req.Mode)
+	if !validNetNameRe.MatchString(name) || !validBondModes[mode] {
+		http.Error(w, "invalid bond name or mode", http.StatusBadRequest)
+		return
+	}
+	if req.Miimon <= 0 || req.Miimon > 10000 {
+		req.Miimon = 100
+	}
+	if len(req.Interfaces) == 0 {
+		http.Error(w, "select at least one member interface", http.StatusBadRequest)
+		return
+	}
+
+	opts := "mode=" + mode + ",miimon=" + strconv.Itoa(req.Miimon)
+	if mode == "active-backup" && validNetNameRe.MatchString(strings.TrimSpace(req.Primary)) {
+		opts += ",primary=" + strings.TrimSpace(req.Primary)
+	}
+
+	ctx := r.Context()
+	if out, err := cmdexec.CombinedOutput(ctx, 20*time.Second,
+		"nmcli", "connection", "add", "type", "bond",
+		"con-name", name, "ifname", name, "bond.options", opts,
+	); err != nil {
+		http.Error(w, strings.TrimSpace(string(out)), http.StatusBadRequest)
+		return
+	}
+
+	if err := attachBondTeamMembers(ctx, name, "bond", req.Interfaces); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	httputil.WriteJSON(w, http.StatusCreated, bringUpConnection(ctx, name))
+}
+
+// HandleCreateTeam creates an nmcli NIC team using teamd and enslaves selected interfaces (Admin required).
+func HandleCreateTeam(w http.ResponseWriter, r *http.Request) {
+	if _, ok := auth.RequireAdmin(w, r, false); !ok {
+		return
+	}
+	if _, err := exec.LookPath("teamd"); err != nil {
+		http.Error(w, "teamd is not installed on this system. Install teamd (e.g. sudo apt install teamd or sudo dnf install teamd) to enable NIC teaming.", http.StatusBadRequest)
+		return
+	}
+
+	var req struct {
+		Name       string   `json:"name"`
+		Runner     string   `json:"runner"`
+		Interfaces []string `json:"interfaces"`
+	}
+	if err := httputil.DecodeJSON(r, &req); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	runner := strings.TrimSpace(req.Runner)
+	if !validNetNameRe.MatchString(name) || !validTeamRunners[runner] {
+		http.Error(w, "invalid team name or runner", http.StatusBadRequest)
+		return
+	}
+	if len(req.Interfaces) == 0 {
+		http.Error(w, "select at least one member interface", http.StatusBadRequest)
+		return
+	}
+
+	cfgBytes, _ := json.Marshal(map[string]any{
+		"runner": map[string]string{"name": runner},
+	})
+
+	ctx := r.Context()
+	if out, err := cmdexec.CombinedOutput(ctx, 20*time.Second,
+		"nmcli", "connection", "add", "type", "team",
+		"con-name", name, "ifname", name, "team.config", string(cfgBytes),
+	); err != nil {
+		http.Error(w, strings.TrimSpace(string(out)), http.StatusBadRequest)
+		return
+	}
+
+	if err := attachBondTeamMembers(ctx, name, "team", req.Interfaces); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	httputil.WriteJSON(w, http.StatusCreated, bringUpConnection(ctx, name))
+}
+
+// HandleDeleteConnection deletes a saved NetworkManager connection (Admin required).
+func HandleDeleteConnection(w http.ResponseWriter, r *http.Request) {
+	if _, ok := auth.RequireAdmin(w, r, false); !ok {
+		return
+	}
+	name := strings.TrimSpace(r.URL.Query().Get("name"))
+	if name == "" {
+		http.Error(w, "connection name is required", http.StatusBadRequest)
+		return
+	}
+	if out, err := cmdexec.CombinedOutput(r.Context(), 20*time.Second, "nmcli", "connection", "delete", name); err != nil {
+		http.Error(w, strings.TrimSpace(string(out)), http.StatusBadRequest)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }

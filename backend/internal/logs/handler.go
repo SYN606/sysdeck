@@ -1,17 +1,20 @@
 package logs
 
 import (
+	"io"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/user/sysdeck/internal/auth"
 	"github.com/user/sysdeck/internal/cmdexec"
+	"github.com/user/sysdeck/internal/files"
 	"github.com/user/sysdeck/internal/httputil"
 )
 
@@ -65,8 +68,75 @@ func HandleSources(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// HandleScanDir lists readable log/text files inside a custom watched directory.
+func HandleScanDir(w http.ResponseWriter, r *http.Request) {
+	user, _ := auth.UserFromContext(r.Context())
+	reqPath := strings.TrimSpace(r.URL.Query().Get("path"))
+	if reqPath == "" || !filepath.IsAbs(reqPath) {
+		http.Error(w, "absolute folder path is required", http.StatusBadRequest)
+		return
+	}
+	cleanDir := filepath.Clean(reqPath)
+	if err := files.EnsureReadAllowed(user, cleanDir); err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+
+	entries, err := os.ReadDir(cleanDir)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+
+	type dirLogFile struct {
+		Name    string `json:"name"`
+		Path    string `json:"path"`
+		Size    int64  `json:"size"`
+		ModTime int64  `json:"mod_time"`
+	}
+
+	var list []dirLogFile
+	for _, e := range entries {
+		if e.IsDir() {
+			continue
+		}
+		lower := strings.ToLower(e.Name())
+		if strings.HasSuffix(lower, ".gz") || strings.HasSuffix(lower, ".xz") ||
+			strings.HasSuffix(lower, ".bz2") || strings.HasSuffix(lower, ".zip") {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue
+		}
+		fullPath := filepath.Join(cleanDir, e.Name())
+		if files.EnsureReadAllowed(user, fullPath) != nil {
+			continue
+		}
+		list = append(list, dirLogFile{
+			Name:    e.Name(),
+			Path:    fullPath,
+			Size:    info.Size(),
+			ModTime: info.ModTime().Unix(),
+		})
+	}
+
+	sort.Slice(list, func(i, j int) bool {
+		return list[i].ModTime > list[j].ModTime
+	})
+	if list == nil {
+		list = []dirLogFile{}
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{
+		"path":  cleanDir,
+		"files": list,
+	})
+}
+
 // HandleLogs fetches filtered system logs from journalctl, dmesg, auth logs, or /var/log files.
 func HandleLogs(w http.ResponseWriter, r *http.Request) {
+	user, _ := auth.UserFromContext(r.Context())
 	q := r.URL.Query()
 	source := strings.TrimSpace(q.Get("source"))
 	if source == "" {
@@ -88,6 +158,20 @@ func HandleLogs(w http.ResponseWriter, r *http.Request) {
 	usedSource := source
 
 	switch source {
+	case "watch":
+		cleanDir := filepath.Clean(strings.TrimSpace(q.Get("dir")))
+		cleanFile := filepath.Clean(filePath)
+		if !filepath.IsAbs(cleanDir) || !filepath.IsAbs(cleanFile) || !isFileInsideDir(cleanDir, cleanFile) {
+			http.Error(w, "invalid watched log path", http.StatusBadRequest)
+			return
+		}
+		if err := files.EnsureReadAllowed(user, cleanFile); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		lines = readTailFile(cleanFile, limit)
+		usedSource = cleanFile
+
 	case "file":
 		clean, ok := sanitizeVarLogFile(filePath)
 		if !ok {
@@ -218,8 +302,27 @@ func sanitizeVarLogFile(raw string) (string, bool) {
 	return "", false
 }
 
+func isFileInsideDir(dirPath, filePath string) bool {
+	rel, err := filepath.Rel(dirPath, filePath)
+	if err != nil {
+		return false
+	}
+	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+const maxTailReadBytes int64 = 2 << 20 // 2 MB cap per log read
+
 func readTailFile(path string, limit int) []string {
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+
+	if info, err := f.Stat(); err == nil && info.Size() > maxTailReadBytes {
+		_, _ = f.Seek(-maxTailReadBytes, io.SeekEnd)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxTailReadBytes))
 	if err != nil {
 		return nil
 	}

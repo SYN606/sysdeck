@@ -90,9 +90,11 @@ export default function App() {
         <Route
           index
           element={
-            <Suspense fallback={<PageFallback />}>
-              <OverviewPage />
-            </Suspense>
+            user ? (
+              <Suspense fallback={<PageFallback />}>
+                <OverviewPage currentUser={user} />
+              </Suspense>
+            ) : null
           }
         />
         <Route

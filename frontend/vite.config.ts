@@ -1,11 +1,15 @@
+import os from "node:os";
+import path from "node:path";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
+  cacheDir: path.join(os.tmpdir(), "sysdeck-vite-cache"),
   plugins: [react(), tailwindcss()],
   build: {
     target: "es2022",
+    reportCompressedSize: false,
     modulePreload: { polyfill: false },
     chunkSizeWarningLimit: 950,
     rollupOptions: {

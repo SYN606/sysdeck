@@ -27,6 +27,10 @@ export interface MetricsSnapshot {
   mem_avail_kb: number;
   disk_total_gb: number;
   disk_used_gb: number;
+  model?: string;
+  machine_id?: string;
+  system_time?: string;
+  perf_profile?: string;
 }
 
 export interface FileEntry {

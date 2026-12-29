@@ -1,18 +1,29 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   AlertCircle,
+  ArrowDownLeft,
+  ArrowUpRight,
+  Flame,
   Globe,
   Network,
   Pencil,
+  Plus,
   Power,
   RefreshCw,
+  ScrollText,
+  Trash2,
   Wifi,
 } from "lucide-react";
+import AreaSparkline from "../components/AreaSparkline";
 import CommandBox from "../components/CommandBox";
+import ConfirmModal from "../components/ConfirmModal";
 import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
 import Modal from "../components/Modal";
 import { isEditableTarget } from "../utils/contextMenu";
 import type { UserIdentity } from "../types";
+
+const BondTeamModal = lazy(() => import("../components/network/BondTeamModal"));
 
 interface NetworkDevice {
   device: string;
@@ -42,6 +53,7 @@ interface WifiNetwork {
 interface NetworkStatus {
   available: boolean;
   installed: boolean;
+  teamd_available?: boolean;
   is_ubuntu?: boolean;
   netplan_needs_nm?: boolean;
   reason?: string;
@@ -50,17 +62,44 @@ interface NetworkStatus {
   wifi?: WifiNetwork[];
 }
 
+interface NetStatsSample {
+  rx_bytes: number;
+  tx_bytes: number;
+  timestamp_ms: number;
+  interfaces: Record<string, { rx_bytes: number; tx_bytes: number }>;
+}
+
+const MAX_NET_POINTS = 30;
+
+function formatKbps(kbps: number): string {
+  if (kbps >= 1000) return `${(kbps / 1000).toFixed(2)} Mbps`;
+  return `${kbps.toFixed(1)} Kbps`;
+}
+
 interface NetworkPageProps {
   currentUser: UserIdentity;
 }
 
 export default function NetworkPage({ currentUser }: NetworkPageProps) {
+  const navigate = useNavigate();
   const [status, setStatus] = useState<NetworkStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [applyingNetplan, setApplyingNetplan] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [error, setError] = useState("");
   const [copiedCmd, setCopiedCmd] = useState<string | null>(null);
+
+  // Live throughput & logs
+  const [txHistory, setTxHistory] = useState<number[]>([]);
+  const [rxHistory, setRxHistory] = useState<number[]>([]);
+  const [ifaceRates, setIfaceRates] = useState<Record<string, { rxKbps: number; txKbps: number }>>({});
+  const [netLogs, setNetLogs] = useState<string[]>([]);
+  const prevStatsRef = useRef<NetStatsSample | null>(null);
+
+  // Bond / Team / Delete modals
+  const [bondTeamKind, setBondTeamKind] = useState<"bond" | "team" | null>(null);
+  const [confirmDeleteConn, setConfirmDeleteConn] = useState<string | null>(null);
+  const [deletingConn, setDeletingConn] = useState(false);
 
   // Edit Connection modal state
   const [editingConn, setEditingConn] = useState<string | null>(null);
@@ -88,28 +127,106 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
     }
   }, []);
 
+  const loadLogs = useCallback(async () => {
+    try {
+      const res = await fetch("/api/network/logs");
+      if (res.ok) {
+        const d = await res.json();
+        setNetLogs(d.lines ?? []);
+      }
+    } catch {
+      // Non-fatal
+    }
+  }, []);
+
   useEffect(() => {
     loadStatus();
-  }, [loadStatus]);
+    loadLogs();
+  }, [loadStatus, loadLogs]);
+
+  // Poll /api/network/stats every 2s for live Transmitting & Receiving Kbps graphs
+  useEffect(() => {
+    const controller = new AbortController();
+    const pollStats = async () => {
+      try {
+        const res = await fetch("/api/network/stats", { signal: controller.signal });
+        if (!res.ok) return;
+        const curr: NetStatsSample = await res.json();
+        const prev = prevStatsRef.current;
+        prevStatsRef.current = curr;
+        if (!prev) return;
+
+        const dtSec = (curr.timestamp_ms - prev.timestamp_ms) / 1000;
+        if (dtSec <= 0) return;
+
+        const rxKbps = Math.max(0, ((curr.rx_bytes - prev.rx_bytes) * 8) / 1000 / dtSec);
+        const txKbps = Math.max(0, ((curr.tx_bytes - prev.tx_bytes) * 8) / 1000 / dtSec);
+
+        setRxHistory((p) => [...p.slice(-(MAX_NET_POINTS - 1)), rxKbps]);
+        setTxHistory((p) => [...p.slice(-(MAX_NET_POINTS - 1)), txKbps]);
+
+        const nextRates: Record<string, { rxKbps: number; txKbps: number }> = {};
+        for (const [iface, curCounters] of Object.entries(curr.interfaces ?? {})) {
+          const prevCounters = prev.interfaces?.[iface];
+          if (prevCounters) {
+            nextRates[iface] = {
+              rxKbps: Math.max(0, ((curCounters.rx_bytes - prevCounters.rx_bytes) * 8) / 1000 / dtSec),
+              txKbps: Math.max(0, ((curCounters.tx_bytes - prevCounters.tx_bytes) * 8) / 1000 / dtSec),
+            };
+          }
+        }
+        setIfaceRates(nextRates);
+      } catch {
+        // Ignore aborted or transient poll failures
+      }
+    };
+
+    pollStats();
+    const id = window.setInterval(pollStats, 2000);
+    return () => {
+      controller.abort();
+      window.clearInterval(id);
+    };
+  }, []);
+
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const copyCommand = (cmd: string) => {
     navigator.clipboard?.writeText(cmd);
     setCopiedCmd(cmd);
-    setTimeout(() => setCopiedCmd(null), 1800);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedCmd(null);
+      copyTimerRef.current = null;
+    }, 1800);
   };
 
   const runAction = async (url: string, body: Record<string, string>) => {
     setError("");
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) {
-      setError(await res.text());
-      return;
+    try {
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        setError(await res.text());
+        return;
+      }
+      loadStatus();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Network action failed");
     }
-    loadStatus();
   };
 
   const handleApplyNetplanNM = async () => {
@@ -122,6 +239,8 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
         return;
       }
       loadStatus();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to apply Netplan configuration");
     } finally {
       setApplyingNetplan(false);
     }
@@ -278,18 +397,103 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
         setMenu({ x: e.clientX, y: e.clientY });
       }}
     >
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs text-zinc-400">
           <Network className="h-4 w-4 text-brand" />
-          <span>Interfaces &amp; Connections</span>
+          <span>Interfaces, Bonds &amp; Connections</span>
         </div>
-        <button
-          onClick={loadStatus}
-          className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-white/15"
-        >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-          Refresh
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {currentUser.is_admin && (
+            <>
+              <button
+                type="button"
+                onClick={() => setBondTeamKind("bond")}
+                className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-white/15"
+              >
+                <Plus className="h-3.5 w-3.5 text-brand" />
+                Add Bond
+              </button>
+              <button
+                type="button"
+                onClick={() => setBondTeamKind("team")}
+                className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-white/15"
+              >
+                <Plus className="h-3.5 w-3.5 text-brand" />
+                Add Team
+              </button>
+            </>
+          )}
+          <button
+            onClick={() => {
+              loadStatus();
+              loadLogs();
+            }}
+            className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-white/15"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
+            Refresh
+          </button>
+        </div>
+      </div>
+
+      {/* Live Transmitting & Receiving Graphs + Firewall Link */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div className="liquid-card rounded-2xl p-4">
+          <div className="mb-2 flex items-center justify-between text-xs">
+            <span className="flex items-center gap-1.5 font-medium text-zinc-300">
+              <ArrowUpRight className="h-4 w-4 text-brand" />
+              Transmitting
+            </span>
+            <span className="font-mono font-semibold text-white">
+              {formatKbps(txHistory[txHistory.length - 1] ?? 0)}
+            </span>
+          </div>
+          <AreaSparkline
+            data={txHistory}
+            max={Math.max(100, ...txHistory)}
+            strokeColor="var(--brand-1)"
+            fillId="netTxGrad"
+            gradientFrom="var(--brand-1)"
+            gradientTo="var(--brand-2)"
+          />
+        </div>
+
+        <div className="liquid-card rounded-2xl p-4">
+          <div className="mb-2 flex items-center justify-between text-xs">
+            <span className="flex items-center gap-1.5 font-medium text-zinc-300">
+              <ArrowDownLeft className="h-4 w-4 text-emerald-400" />
+              Receiving
+            </span>
+            <span className="font-mono font-semibold text-white">
+              {formatKbps(rxHistory[rxHistory.length - 1] ?? 0)}
+            </span>
+          </div>
+          <AreaSparkline
+            data={rxHistory}
+            max={Math.max(100, ...rxHistory)}
+            strokeColor="#34d399"
+            fillId="netRxGrad"
+            gradientFrom="#34d399"
+            gradientTo="#059669"
+          />
+        </div>
+
+        <div className="liquid-card flex flex-col justify-between rounded-2xl p-4">
+          <div className="flex items-center gap-2 text-xs font-medium text-zinc-300">
+            <Flame className="h-4 w-4 text-brand" />
+            <span>Firewall</span>
+          </div>
+          <p className="my-2 text-xs text-zinc-400">
+            Manage zone-based rules, open ports, protocols, and port forwarding.
+          </p>
+          <button
+            type="button"
+            onClick={() => navigate("/firewall")}
+            className="w-fit rounded-xl border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-white/15"
+          >
+            Edit rules and zones
+          </button>
+        </div>
       </div>
 
       {error && (
@@ -360,6 +564,12 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
                   <span className="text-zinc-500">DNS</span>
                   <span>{d.dns || "—"}</span>
                 </div>
+                {ifaceRates[d.device] && (
+                  <div className="flex justify-between border-t border-white/[0.06] pt-1.5 text-[11px] text-zinc-400">
+                    <span>TX {formatKbps(ifaceRates[d.device].txKbps)}</span>
+                    <span>RX {formatKbps(ifaceRates[d.device].rxKbps)}</span>
+                  </div>
+                )}
               </div>
 
               {currentUser.is_admin && d.type !== "loopback" && (
@@ -444,6 +654,13 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
                           className="rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1 text-xs text-zinc-200 hover:bg-white/15"
                         >
                           {c.active ? "Bring Down" : "Bring Up"}
+                        </button>
+                        <button
+                          onClick={() => setConfirmDeleteConn(c.name)}
+                          title="Delete connection"
+                          className="rounded-lg border border-red-400/25 bg-red-500/15 p-1.5 text-red-300 hover:bg-red-500/25"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </div>
                     </td>
@@ -621,6 +838,72 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
             </div>
           </form>
         </Modal>
+      )}
+
+      {/* Network Logs */}
+      <section className="liquid-glass overflow-hidden rounded-2xl">
+        <div className="flex items-center justify-between border-b border-white/10 bg-white/[0.03] px-5 py-3">
+          <div className="flex items-center gap-2 text-sm font-semibold text-white">
+            <ScrollText className="h-4 w-4 text-brand" />
+            Network Logs
+          </div>
+          <button
+            type="button"
+            onClick={() => navigate("/logs")}
+            className="rounded-lg border border-white/15 bg-white/[0.05] px-3 py-1 text-xs font-medium text-zinc-200 hover:bg-white/15"
+          >
+            View all logs
+          </button>
+        </div>
+        <div className="max-h-44 overflow-auto bg-[#07070a] p-3 font-mono text-xs leading-relaxed text-zinc-300">
+          {netLogs.length === 0 ? (
+            <div className="text-zinc-500">No recent NetworkManager log entries.</div>
+          ) : (
+            netLogs.map((l, idx) => (
+              <div key={idx} className="border-b border-white/[0.03] py-0.5 whitespace-pre-wrap">
+                {l}
+              </div>
+            ))
+          )}
+        </div>
+      </section>
+
+      {bondTeamKind && (
+        <Suspense fallback={null}>
+          <BondTeamModal
+            kind={bondTeamKind}
+            teamdAvailable={Boolean(status?.teamd_available)}
+            availableInterfaces={devices
+              .filter((d) => d.type !== "loopback" && d.type !== "bond" && d.type !== "team")
+              .map((d) => d.device)}
+            onCreated={loadStatus}
+            onClose={() => setBondTeamKind(null)}
+          />
+        </Suspense>
+      )}
+
+      {confirmDeleteConn && (
+        <ConfirmModal
+          title={`Delete connection "${confirmDeleteConn}"?`}
+          message="This removes the saved NetworkManager connection profile."
+          confirmLabel="Delete"
+          loading={deletingConn}
+          onConfirm={async () => {
+            setDeletingConn(true);
+            try {
+              const res = await fetch(
+                `/api/network/connection?name=${encodeURIComponent(confirmDeleteConn)}`,
+                { method: "DELETE" }
+              );
+              if (!res.ok) setError(await res.text());
+              setConfirmDeleteConn(null);
+              loadStatus();
+            } finally {
+              setDeletingConn(false);
+            }
+          }}
+          onClose={() => setConfirmDeleteConn(null)}
+        />
       )}
 
       {menu && (

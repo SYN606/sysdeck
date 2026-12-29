@@ -6,6 +6,10 @@ BACKEND_DIR="$ROOT_DIR/backend"
 FRONTEND_DIR="$ROOT_DIR/frontend"
 BIN_PATH="$ROOT_DIR/bin/sysdeck"
 
+# Keep Go/CGo temp artifacts on fast native Linux /tmp (important on WSL2 /mnt/*)
+export TMPDIR="${TMPDIR:-/tmp}"
+export GOTMPDIR="${GOTMPDIR:-/tmp}"
+
 # Ensure common user/system tool locations are available (e.g. under sudo or non-login shells)
 export PATH="/usr/local/go/bin:$HOME/.bun/bin:$PATH"
 if [ -n "${SUDO_USER:-}" ]; then
@@ -167,10 +171,20 @@ if [ "$NEED_FRONTEND_BUILD" -eq 1 ]; then
   if [ ! -d node_modules ] || [ package.json -nt node_modules ]; then
     "$PKG_MGR" install
   fi
-  "$PKG_MGR" run build
+  "$PKG_MGR" run typecheck &
+  PID_TSC=$!
+  "$PKG_MGR" run build:vite &
+  PID_VITE=$!
+  wait "$PID_TSC"
+  wait "$PID_VITE"
 
-  rm -rf "$BACKEND_DIR/cmd/server/ui_dist"
-  cp -r "$FRONTEND_DIR/dist" "$BACKEND_DIR/cmd/server/ui_dist"
+  mkdir -p "$BACKEND_DIR/cmd/server/ui_dist"
+  if command -v rsync >/dev/null 2>&1; then
+    rsync -a --delete "$FRONTEND_DIR/dist/" "$BACKEND_DIR/cmd/server/ui_dist/"
+  else
+    rm -rf "$BACKEND_DIR/cmd/server/ui_dist"
+    cp -r "$FRONTEND_DIR/dist" "$BACKEND_DIR/cmd/server/ui_dist"
+  fi
   ok "Frontend built and synced to backend/cmd/server/ui_dist"
 else
   ok "Frontend up to date (use --rebuild to force)"

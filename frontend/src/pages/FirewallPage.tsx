@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowRightLeft,
@@ -80,12 +80,23 @@ export default function FirewallPage({ currentUser }: FirewallPageProps) {
   const [newZoneName, setNewZoneName] = useState("");
   const [confirmDeleteZone, setConfirmDeleteZone] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const selectedZoneRef = useRef(selectedZone);
+  selectedZoneRef.current = selectedZone;
+  const copyTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const loadStatus = useCallback(async (zoneOverride?: string) => {
     setLoading(true);
     setError("");
     try {
-      const z = zoneOverride ?? selectedZone;
+      const z = zoneOverride ?? selectedZoneRef.current;
       const query = z ? `?zone=${encodeURIComponent(z)}` : "";
       const res = await fetch(`/api/firewall/status${query}`);
       if (res.ok) {
@@ -97,19 +108,27 @@ export default function FirewallPage({ currentUser }: FirewallPageProps) {
       } else {
         setError(await res.text());
       }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load firewall status");
     } finally {
       setLoading(false);
     }
-  }, [selectedZone]);
+  }, []);
 
   useEffect(() => {
     loadStatus("");
-  }, []);
+  }, [loadStatus]);
 
   const copyCommand = (cmd: string) => {
     navigator.clipboard?.writeText(cmd);
     setCopiedCmd(cmd);
-    setTimeout(() => setCopiedCmd(null), 1800);
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopiedCmd(null);
+      copyTimerRef.current = null;
+    }, 1800);
   };
 
   const runAction = async (
@@ -119,17 +138,22 @@ export default function FirewallPage({ currentUser }: FirewallPageProps) {
     nextZone?: string
   ) => {
     setError("");
-    const res = await fetch(url, {
-      method,
-      headers: method === "POST" ? { "Content-Type": "application/json" } : undefined,
-      body: method === "POST" ? JSON.stringify(body) : undefined,
-    });
-    if (!res.ok) {
-      setError(await res.text());
+    try {
+      const res = await fetch(url, {
+        method,
+        headers: method === "POST" ? { "Content-Type": "application/json" } : undefined,
+        body: method === "POST" ? JSON.stringify(body) : undefined,
+      });
+      if (!res.ok) {
+        setError(await res.text());
+        return false;
+      }
+      loadStatus(nextZone);
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Firewall action failed");
       return false;
     }
-    loadStatus(nextZone);
-    return true;
   };
 
   if (loading && !status) {

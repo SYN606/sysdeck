@@ -5,6 +5,8 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"path/filepath"
+	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -38,6 +40,10 @@ type Snapshot struct {
 	MemAvailKB   uint64  `json:"mem_avail_kb"`
 	DiskTotalGB  float64 `json:"disk_total_gb"`
 	DiskUsedGB   float64 `json:"disk_used_gb"`
+	Model        string  `json:"model"`
+	MachineID    string  `json:"machine_id"`
+	SystemTime   string  `json:"system_time"`
+	PerfProfile  string  `json:"perf_profile"`
 }
 
 var (
@@ -65,6 +71,10 @@ func HandleSnapshot(w http.ResponseWriter, r *http.Request) {
 		LastLogin:    readLastLogin(r.Context(), user.Username),
 		NumCPU:       runtime.NumCPU(),
 		CPUPercent:   readCPUPercent(),
+		Model:        readHardwareModel(),
+		MachineID:    readMachineID(),
+		SystemTime:   time.Now().Format("Jan 02, 2006, 15:04 MST"),
+		PerfProfile:  readPerfProfile(r.Context()),
 	}
 
 	snap.Load1, snap.Load5, snap.Load15 = readLoadAvg()
@@ -308,12 +318,115 @@ func readLastLogin(ctx context.Context, username string) string {
 		}
 	}
 
-	// 4. Fallback to stat on user's shell history or home dir mtime
-	if data, err := os.ReadFile("/tmp/sysdeck_last_login_" + username); err == nil {
-		if t := strings.TrimSpace(string(data)); t != "" {
-			return t
+	return "No prior record"
+}
+
+var validHostnameRe = regexp.MustCompile(`^[a-zA-Z0-9]([a-zA-Z0-9.-]{0,62}[a-zA-Z0-9])?$`)
+
+func readHardwareModel() string {
+	vendor, _ := os.ReadFile("/sys/class/dmi/id/sys_vendor")
+	product, _ := os.ReadFile("/sys/class/dmi/id/product_name")
+	v := strings.TrimSpace(string(vendor))
+	p := strings.TrimSpace(string(product))
+	if p != "" && v != "" && !strings.HasPrefix(strings.ToLower(p), strings.ToLower(v)) {
+		return v + " " + p
+	}
+	if p != "" {
+		return p
+	}
+	if v != "" {
+		return v
+	}
+	return runtime.GOARCH
+}
+
+func readMachineID() string {
+	if data, err := os.ReadFile("/etc/machine-id"); err == nil {
+		if id := strings.TrimSpace(string(data)); id != "" {
+			return id
 		}
 	}
+	return "—"
+}
 
-	return "No prior record"
+func readPerfProfile(ctx context.Context) string {
+	if out, err := cmdexec.Output(ctx, 2*time.Second, "tuned-adm", "active"); err == nil {
+		line := strings.TrimSpace(string(out))
+		if _, prof, ok := strings.Cut(line, ":"); ok {
+			return strings.TrimSpace(prof)
+		}
+	}
+	if data, err := os.ReadFile("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor"); err == nil {
+		if g := strings.TrimSpace(string(data)); g != "" {
+			return g
+		}
+	}
+	return "Default"
+}
+
+// HandleSetHostname updates the system hostname (Admin + root required).
+func HandleSetHostname(w http.ResponseWriter, r *http.Request) {
+	if _, ok := auth.RequireAdmin(w, r, true); !ok {
+		return
+	}
+	var req struct {
+		Hostname string `json:"hostname"`
+	}
+	if err := httputil.DecodeJSON(r, &req); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	h := strings.TrimSpace(req.Hostname)
+	if !validHostnameRe.MatchString(h) {
+		http.Error(w, "invalid hostname", http.StatusBadRequest)
+		return
+	}
+	if out, err := cmdexec.CombinedOutput(r.Context(), 10*time.Second, "hostnamectl", "set-hostname", h); err != nil {
+		if out2, err2 := cmdexec.CombinedOutput(r.Context(), 5*time.Second, "hostname", h); err2 != nil {
+			http.Error(w, strings.TrimSpace(string(out)+" "+string(out2)), http.StatusInternalServerError)
+			return
+		}
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{"hostname": h})
+}
+
+// HandlePower triggers a system reboot or poweroff (Admin + root required).
+func HandlePower(w http.ResponseWriter, r *http.Request) {
+	if _, ok := auth.RequireAdmin(w, r, true); !ok {
+		return
+	}
+	var req struct {
+		Action string `json:"action"`
+	}
+	if err := httputil.DecodeJSON(r, &req); err != nil {
+		http.Error(w, "invalid request body", http.StatusBadRequest)
+		return
+	}
+	action := strings.TrimSpace(req.Action)
+	if action != "reboot" && action != "poweroff" {
+		http.Error(w, "action must be reboot or poweroff", http.StatusBadRequest)
+		return
+	}
+	if out, err := cmdexec.CombinedOutput(r.Context(), 10*time.Second, "systemctl", action); err != nil {
+		http.Error(w, strings.TrimSpace(string(out)), http.StatusInternalServerError)
+		return
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]string{"status": action})
+}
+
+// HandleSSHKeys lists SSH host key fingerprints via ssh-keygen.
+func HandleSSHKeys(w http.ResponseWriter, r *http.Request) {
+	matches, _ := filepath.Glob("/etc/ssh/ssh_host_*_key.pub")
+	var keys []string
+	for _, m := range matches {
+		if out, err := cmdexec.Output(r.Context(), 3*time.Second, "ssh-keygen", "-lf", m); err == nil {
+			if t := strings.TrimSpace(string(out)); t != "" {
+				keys = append(keys, t)
+			}
+		}
+	}
+	if keys == nil {
+		keys = []string{}
+	}
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"keys": keys})
 }

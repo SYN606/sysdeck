@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Copy,
   Download,
   FileText,
+  FolderPlus,
+  FolderSearch,
   Minus,
   Plus,
   RefreshCw,
@@ -16,8 +18,32 @@ import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
 import ToggleSwitch from "../components/ToggleSwitch";
 import { isEditableTarget } from "../utils/contextMenu";
 import { getCookie, setCookie } from "../utils/cookies";
+import { formatBytes } from "../utils/format";
 
-type LogSource = "journal" | "kernel" | "auth" | "file";
+const PathBrowseModal = lazy(() => import("../components/services/PathBrowseModal"));
+
+type LogSource = "journal" | "kernel" | "auth" | "file" | "watch";
+
+interface WatchedFile {
+  name: string;
+  path: string;
+  size: number;
+  mod_time: number;
+}
+
+function readWatchDirs(): string[] {
+  const raw = getCookie("sysdeck_logs_watch_dirs");
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return parsed.filter((d): d is string => typeof d === "string" && d.startsWith("/"));
+    }
+  } catch {
+    // Ignore malformed cookie
+  }
+  return [];
+}
 
 export default function LogsPage() {
   const [source, setSource] = useState<LogSource>("journal");
@@ -26,6 +52,14 @@ export default function LogsPage() {
   const [linesLimit, setLinesLimit] = useState("250");
   const [selectedFile, setSelectedFile] = useState("");
   const [availableFiles, setAvailableFiles] = useState<string[]>([]);
+
+  // Custom Watch Folders state
+  const [watchDirs, setWatchDirs] = useState<string[]>(readWatchDirs);
+  const [activeWatchDir, setActiveWatchDir] = useState<string>(() => readWatchDirs()[0] ?? "");
+  const [watchFiles, setWatchFiles] = useState<WatchedFile[]>([]);
+  const [selectedWatchFile, setSelectedWatchFile] = useState("");
+  const [showFolderPicker, setShowFolderPicker] = useState(false);
+
   const [search, setSearch] = useState("");
   const [autoRefresh, setAutoRefresh] = useState(false);
 
@@ -47,6 +81,10 @@ export default function LogsPage() {
   }, [fontSize]);
 
   useEffect(() => {
+    setCookie("sysdeck_logs_watch_dirs", JSON.stringify(watchDirs), 7);
+  }, [watchDirs]);
+
+  useEffect(() => {
     fetch("/api/logs/sources")
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
@@ -63,8 +101,47 @@ export default function LogsPage() {
     };
   }, []);
 
+  const scanWatchDir = useCallback(async (dirPath: string) => {
+    if (!dirPath) {
+      setWatchFiles([]);
+      setSelectedWatchFile("");
+      return;
+    }
+    setError("");
+    try {
+      const res = await fetch(`/api/logs/dir?path=${encodeURIComponent(dirPath)}`);
+      if (!res.ok) {
+        setError((await res.text()) || "Failed to scan watch folder");
+        setWatchFiles([]);
+        setSelectedWatchFile("");
+        return;
+      }
+      const data = await res.json();
+      const list: WatchedFile[] = data.files ?? [];
+      setWatchFiles(list);
+      setSelectedWatchFile((prev) =>
+        list.some((f) => f.path === prev) ? prev : list[0]?.path ?? ""
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to scan watch folder");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (source === "watch" && activeWatchDir) {
+      scanWatchDir(activeWatchDir);
+    }
+  }, [source, activeWatchDir, scanWatchDir]);
+
   const loadLogs = useCallback(async () => {
     if (source === "file" && !selectedFile) return;
+    if (source === "watch") {
+      if (!activeWatchDir || !selectedWatchFile) {
+        setLines([]);
+        setLoading(false);
+        return;
+      }
+    }
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -79,6 +156,10 @@ export default function LogsPage() {
       if (priority) params.set("priority", priority);
       if (since) params.set("since", since);
       if (source === "file" && selectedFile) params.set("file", selectedFile);
+      if (source === "watch") {
+        params.set("dir", activeWatchDir);
+        params.set("file", selectedWatchFile);
+      }
 
       const res = await fetch(`/api/logs?${params.toString()}`, { signal: controller.signal });
       if (!res.ok) {
@@ -95,7 +176,7 @@ export default function LogsPage() {
     } finally {
       if (abortRef.current === controller) setLoading(false);
     }
-  }, [source, priority, since, linesLimit, selectedFile]);
+  }, [source, priority, since, linesLimit, selectedFile, activeWatchDir, selectedWatchFile]);
 
   useEffect(() => {
     loadLogs();
@@ -103,9 +184,31 @@ export default function LogsPage() {
 
   useEffect(() => {
     if (!autoRefresh) return;
-    const id = window.setInterval(loadLogs, 3000);
+    const id = window.setInterval(() => {
+      if (source === "watch" && activeWatchDir) {
+        scanWatchDir(activeWatchDir);
+      }
+      loadLogs();
+    }, 3000);
     return () => window.clearInterval(id);
-  }, [autoRefresh, loadLogs]);
+  }, [autoRefresh, source, activeWatchDir, scanWatchDir, loadLogs]);
+
+  const handleAddWatchDir = (dirPath: string) => {
+    const clean = dirPath.trim().replace(/\/+$/, "") || "/";
+    setWatchDirs((prev) => (prev.includes(clean) ? prev : [...prev, clean]));
+    setActiveWatchDir(clean);
+    setSource("watch");
+  };
+
+  const handleRemoveWatchDir = (dirPath: string) => {
+    setWatchDirs((prev) => {
+      const next = prev.filter((d) => d !== dirPath);
+      if (activeWatchDir === dirPath) {
+        setActiveWatchDir(next[0] ?? "");
+      }
+      return next;
+    });
+  };
 
   const filteredLines = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -134,7 +237,8 @@ export default function LogsPage() {
 
   const menuItems: ContextMenuItem[] = [
     { label: "Refresh Logs", icon: RefreshCw, onClick: loadLogs },
-    { label: "Copy Visible Logs", icon: Copy, onClick: handleCopyAll },
+    { label: "Add Watch Folder", icon: FolderPlus, onClick: () => setShowFolderPicker(true) },
+    { label: "Copy Visible Logs", icon: Copy, onClick: handleCopyAll, dividerBefore: true },
     { label: "Download (.log)", icon: Download, onClick: handleDownload },
     {
       label: autoRefresh ? "Disable Auto-Refresh" : "Enable Auto-Refresh (3s)",
@@ -151,6 +255,7 @@ export default function LogsPage() {
     ...(availableFiles.length > 0
       ? [{ id: "file" as const, label: "Log Files", icon: FileText }]
       : []),
+    { id: "watch", label: "Watch Folder", icon: FolderSearch },
   ];
 
   return (
@@ -198,7 +303,7 @@ export default function LogsPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {source !== "file" && (
+          {source !== "file" && source !== "watch" && (
             <>
               <select
                 value={priority}
@@ -263,7 +368,10 @@ export default function LogsPage() {
 
           <button
             type="button"
-            onClick={loadLogs}
+            onClick={() => {
+              if (source === "watch" && activeWatchDir) scanWatchDir(activeWatchDir);
+              loadLogs();
+            }}
             title="Refresh logs"
             className="rounded-lg border border-white/10 bg-white/[0.04] p-2 text-zinc-200 transition hover:bg-white/10"
           >
@@ -271,6 +379,62 @@ export default function LogsPage() {
           </button>
         </div>
       </div>
+
+      {/* Custom Watch Folder Bar */}
+      {source === "watch" && (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-white/[0.02] px-4 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-zinc-400">Folders:</span>
+            {watchDirs.map((dir) => (
+              <div
+                key={dir}
+                className={`inline-flex items-center gap-1 rounded-lg border pl-2.5 pr-1 py-1 font-mono transition ${
+                  activeWatchDir === dir
+                    ? "border-brand/50 bg-brand/15 text-white"
+                    : "border-white/10 bg-white/[0.04] text-zinc-300 hover:bg-white/10"
+                }`}
+              >
+                <button type="button" onClick={() => setActiveWatchDir(dir)} className="truncate">
+                  {dir}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleRemoveWatchDir(dir)}
+                  title="Remove watch folder"
+                  className="rounded p-0.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              onClick={() => setShowFolderPicker(true)}
+              className="inline-flex items-center gap-1 rounded-lg border border-dashed border-white/20 bg-white/[0.03] px-2.5 py-1 text-zinc-200 transition hover:border-brand/60 hover:text-white"
+            >
+              <FolderPlus className="h-3.5 w-3.5 text-brand" />
+              Add Folder
+            </button>
+          </div>
+
+          {watchFiles.length > 0 && (
+            <div className="flex items-center gap-2">
+              <span className="text-zinc-400">File ({watchFiles.length}):</span>
+              <select
+                value={selectedWatchFile}
+                onChange={(e) => setSelectedWatchFile(e.target.value)}
+                className="max-w-xs rounded-lg border border-white/15 bg-[#0d0d11] px-2.5 py-1 font-mono text-xs text-white outline-none focus:border-brand/70"
+              >
+                {watchFiles.map((f) => (
+                  <option key={f.path} value={f.path}>
+                    {f.name} ({formatBytes(f.size)})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+        </div>
+      )}
 
       {error && (
         <div className="border-b border-red-400/25 bg-red-500/10 px-4 py-2 text-sm text-red-300">
@@ -286,7 +450,23 @@ export default function LogsPage() {
         }}
         className="min-h-0 flex-1 overflow-auto bg-[#07070a] p-4 leading-relaxed"
       >
-        {loading && lines.length === 0 ? (
+        {source === "watch" && watchDirs.length === 0 ? (
+          <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
+            <FolderSearch className="h-8 w-8 text-brand" />
+            <div className="text-sm font-medium text-white">No Watch Folders Added</div>
+            <p className="max-w-sm text-xs text-zinc-400">
+              Select any folder on the server to watch and browse all log files inside it.
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowFolderPicker(true)}
+              className="liquid-btn-primary flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold"
+            >
+              <FolderPlus className="h-4 w-4" />
+              Add Watch Folder
+            </button>
+          </div>
+        ) : loading && lines.length === 0 ? (
           <div className="text-sm text-zinc-400">Loading system logs...</div>
         ) : filteredLines.length === 0 ? (
           <div className="text-sm text-zinc-500">No log entries found for the selected filters.</div>
@@ -368,6 +548,17 @@ export default function LogsPage() {
           </button>
         </div>
       </footer>
+
+      {showFolderPicker && (
+        <Suspense fallback={null}>
+          <PathBrowseModal
+            mode="dir"
+            initialPath={activeWatchDir || "/var/log"}
+            onSelect={handleAddWatchDir}
+            onClose={() => setShowFolderPicker(false)}
+          />
+        </Suspense>
+      )}
 
       {menu && (
         <ContextMenu
