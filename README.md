@@ -37,20 +37,23 @@ sudo pacman -S --needed networkmanager libteam firewalld
 
 > Also install **[Bun](https://bun.sh)** (`curl -fsSL https://bun.sh/install | bash`) or **Node.js / npm** for building the frontend.
 
-### 2. Build & Run
+### 2. Build, Install & Package
+
+**One-step build & systemd install (Debian/Ubuntu, RHEL/Fedora, Arch):**
+```bash
+sudo ./install.sh --deps
+```
+To uninstall later: `sudo ./install.sh --uninstall`.
+
+**Or build & run locally:**
 ```bash
 ./run.sh
 ```
-For full multi-user PAM authentication, per-user PTY spawning, and root system management (`useradd`/`usermod`, `/etc/netplan`, `firewall-cmd`, `systemd` unit creation), run the compiled binary with `sudo`:
+
+**Build `.deb` / `.rpm` packages:**
 ```bash
-sudo ./bin/sysdeck --listen :9090 --pam-service login
-```
-Or install the included PAM & `systemd` unit files from `deploy/`:
-```bash
-sudo cp deploy/pam/sysdeck /etc/pam.d/sysdeck
-sudo cp bin/sysdeck /usr/local/bin/sysdeck
-sudo cp deploy/systemd/sysdeck.service /etc/systemd/system/
-sudo systemctl enable --now sysdeck
+./scripts/build-packages.sh
+# Outputs dist/sysdeck_<version>_<arch>.deb and dist/sysdeck-<version>-1.<arch>.rpm
 ```
 
 ## Contributing

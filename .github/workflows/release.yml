@@ -31,17 +31,19 @@ jobs:
         with:
           bun-version: latest
 
-      - name: Install PAM headers
+      - name: Install PAM & packaging tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y libpam0g-dev gcc
+          sudo apt-get install -y libpam0g-dev gcc rpm
 
-      - name: Build SysDeck (${{ matrix.arch }})
+      - name: Build SysDeck & packages (${{ matrix.arch }})
         run: |
           if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
             export SYSDECK_VERSION="${GITHUB_REF_NAME#v}"
           fi
           ./run.sh --build-only
+          chmod +x ./scripts/build-packages.sh
+          ./scripts/build-packages.sh
           mv bin/sysdeck "bin/sysdeck-linux-${{ matrix.arch }}"
           sha256sum "bin/sysdeck-linux-${{ matrix.arch }}" > "bin/sysdeck-linux-${{ matrix.arch }}.sha256"
 
@@ -51,6 +53,8 @@ jobs:
           path: |
             bin/sysdeck-linux-${{ matrix.arch }}
             bin/sysdeck-linux-${{ matrix.arch }}.sha256
+            dist/*.deb
+            dist/*.rpm
 
   release:
     needs: build
