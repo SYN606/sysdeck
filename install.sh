@@ -154,7 +154,7 @@ mkdir -p "$PLUGINS_DIR"
 if [ "$ENABLE_SERVICE" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
   systemctl daemon-reload
   systemctl enable --now sysdeck
-  echo "✓ SysDeck installed and running on https://127.0.0.1:9090 (systemctl status sysdeck)"
+  echo "✓ SysDeck installed and running on https://<local-ip>:9090 (systemctl status sysdeck)"
 else
   echo "✓ SysDeck installed to $BIN_DST"
 fi
