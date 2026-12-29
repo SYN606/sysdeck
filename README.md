@@ -21,15 +21,11 @@ A lightweight, Cockpit-inspired Linux administration web console built with **Go
 #### Debian / Ubuntu (`apt`)
 ```bash
 sudo apt update && sudo apt install -y golang-go libpam0g-dev gcc make
-# Optional (for Networking, Teaming & Firewall pages):
-sudo apt install -y network-manager teamd firewalld
 ```
 
 #### RHEL / Fedora / Rocky / AlmaLinux (`dnf`)
 ```bash
 sudo dnf install -y golang pam-devel gcc make
-# Optional (if not already installed):
-sudo dnf install -y NetworkManager teamd firewalld
 ```
 
 #### Arch Linux / Manjaro (`pacman`)

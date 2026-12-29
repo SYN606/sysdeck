@@ -182,10 +182,17 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
     };
 
     pollStats();
-    const id = window.setInterval(pollStats, 2000);
+    const id = window.setInterval(() => {
+      if (!document.hidden) pollStats();
+    }, 2000);
+    const onVis = () => {
+      if (!document.hidden) pollStats();
+    };
+    document.addEventListener("visibilitychange", onVis);
     return () => {
       controller.abort();
       window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVis);
     };
   }, []);
 
@@ -307,7 +314,7 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
     const startCmd = "sudo systemctl enable --now NetworkManager";
 
     return (
-      <div className="grid min-h-[calc(100vh-8rem)] place-items-center p-4">
+      <div className="grid min-h-full place-items-center p-4">
         <div className="liquid-glass max-w-xl rounded-3xl p-8">
           <div className="flex items-start gap-4">
             <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-brand/40 bg-brand/15 text-brand">

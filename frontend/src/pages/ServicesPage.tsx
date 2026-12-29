@@ -99,18 +99,29 @@ export default function ServicesPage({ currentUser }: ServicesPageProps) {
   }, [panelFontSize]);
 
   useEffect(() => {
+    let rafId: number | null = null;
     const onMouseMove = (e: MouseEvent) => {
       if (!draggingRef.current) return;
-      const next = window.innerWidth - e.clientX - 24;
-      const maxW = Math.max(400, window.innerWidth - 360);
-      setPanelWidth(Math.max(340, Math.min(maxW, next)));
+      const clientX = e.clientX;
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        const next = window.innerWidth - clientX - 24;
+        const maxW = Math.max(400, window.innerWidth - 360);
+        setPanelWidth(Math.max(340, Math.min(maxW, next)));
+      });
     };
     const onMouseUp = () => {
       draggingRef.current = false;
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
     };
     window.addEventListener("mousemove", onMouseMove);
     window.addEventListener("mouseup", onMouseUp);
     return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
       window.removeEventListener("mousemove", onMouseMove);
       window.removeEventListener("mouseup", onMouseUp);
     };
@@ -321,7 +332,7 @@ export default function ServicesPage({ currentUser }: ServicesPageProps) {
 
   if (!loading && !available) {
     return (
-      <div className="liquid-glass flex h-[calc(100vh-6.25rem)] items-center justify-center rounded-2xl p-6">
+      <div className="liquid-glass flex h-full min-h-0 items-center justify-center rounded-2xl p-6">
         <div className="max-w-md space-y-3 rounded-2xl border border-white/10 bg-white/[0.03] p-6 text-center">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-brand/40 bg-brand/15 text-brand">
             <AlertTriangle className="h-6 w-6" />
@@ -406,7 +417,7 @@ export default function ServicesPage({ currentUser }: ServicesPageProps) {
 
   return (
     <div
-      className="liquid-glass flex h-[calc(100vh-6.25rem)] flex-col overflow-hidden rounded-2xl"
+      className="liquid-glass flex h-full min-h-0 flex-col overflow-hidden rounded-2xl"
       onContextMenu={(e) => {
         if (isEditableTarget(e.target)) return;
         e.preventDefault();
@@ -558,7 +569,7 @@ export default function ServicesPage({ currentUser }: ServicesPageProps) {
                         e.stopPropagation();
                         setMenuState({ x: e.clientX, y: e.clientY, svc });
                       }}
-                      className={`cursor-pointer border-b border-white/[0.05] transition hover:bg-white/[0.07] ${
+                      className={`perf-row cursor-pointer border-b border-white/[0.05] transition hover:bg-white/[0.07] ${
                         isSelected ? "bg-white/[0.11]" : ""
                       }`}
                     >

@@ -555,7 +555,7 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
 
   return (
     <div
-      className="flex h-[calc(100vh-6.25rem)] flex-col gap-3"
+      className="flex h-full min-h-0 flex-col gap-3"
       onContextMenu={(e) => {
         const target = e.target as HTMLElement;
         if (target.tagName !== "TEXTAREA" && !target.closest(".cm-editor")) {
@@ -681,7 +681,7 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
                           e.stopPropagation();
                           setMenuState({ x: e.clientX, y: e.clientY, entry });
                         }}
-                        className={`cursor-pointer border-b border-white/[0.05] transition hover:bg-white/[0.07] ${
+                        className={`perf-row cursor-pointer border-b border-white/[0.05] transition hover:bg-white/[0.07] ${
                           isChecked || editorPath === entry.path ? "bg-white/[0.11]" : ""
                         }`}
                       >
@@ -732,7 +732,7 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
                         e.stopPropagation();
                         setMenuState({ x: e.clientX, y: e.clientY, entry });
                       }}
-                      className={`relative flex cursor-pointer flex-col items-center gap-2 rounded-xl border p-3.5 text-center transition hover:bg-white/[0.08] ${
+                      className={`perf-row relative flex cursor-pointer flex-col items-center gap-2 rounded-xl border p-3.5 text-center transition hover:bg-white/[0.08] ${
                         isChecked || editorPath === entry.path
                           ? "border-brand/50 bg-white/[0.12]"
                           : "border-white/10 bg-white/[0.02]"

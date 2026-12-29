@@ -1,0 +1,71 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: amd64
+          - os: ubuntu-24.04-arm
+            arch: arm64
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install PAM headers
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpam0g-dev gcc
+
+      - name: Build SysDeck (${{ matrix.arch }})
+        run: |
+          if [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            export SYSDECK_VERSION="${GITHUB_REF_NAME#v}"
+          fi
+          ./run.sh --build-only
+          mv bin/sysdeck "bin/sysdeck-linux-${{ matrix.arch }}"
+          sha256sum "bin/sysdeck-linux-${{ matrix.arch }}" > "bin/sysdeck-linux-${{ matrix.arch }}.sha256"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sysdeck-linux-${{ matrix.arch }}
+          path: |
+            bin/sysdeck-linux-${{ matrix.arch }}
+            bin/sysdeck-linux-${{ matrix.arch }}.sha256
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*
+            deploy/pam/sysdeck
+            deploy/systemd/sysdeck.service
+          generate_release_notes: true

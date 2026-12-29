@@ -1,17 +1,24 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
   Activity,
+  ArrowUpCircle,
+  Box,
+  CalendarClock,
   Cog,
+  Cpu,
   Eye,
   EyeOff,
   Flame,
   FolderOpen,
+  KeyRound,
   Lock,
   LogOut,
   Network,
+  Puzzle,
   RefreshCw,
   ScrollText,
+  Search,
   Server,
   Shield,
   ShieldCheck,
@@ -19,8 +26,10 @@ import {
   User,
   Users,
 } from "lucide-react";
+import CommandPalette from "./CommandPalette";
 import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
 import Modal from "./Modal";
+import UpdateModal, { type UpdateInfo } from "./UpdateModal";
 import { isEditableTarget } from "../utils/contextMenu";
 import type { UserIdentity } from "../types";
 
@@ -35,6 +44,7 @@ const navGroups = [
     title: "Workspace",
     items: [
       { to: "/", label: "Overview", icon: Activity },
+      { to: "/processes", label: "Processes", icon: Cpu },
       { to: "/files", label: "Files", icon: FolderOpen },
       { to: "/terminal", label: "Terminal", icon: Terminal },
     ],
@@ -43,13 +53,22 @@ const navGroups = [
     title: "System",
     items: [
       { to: "/services", label: "Services", icon: Cog },
+      { to: "/tasks", label: "Scheduled Tasks", icon: CalendarClock },
       { to: "/logs", label: "Logs", icon: ScrollText },
       { to: "/network", label: "Networking", icon: Network },
       { to: "/firewall", label: "Firewall", icon: Flame },
+      { to: "/access", label: "SSH & Access", icon: KeyRound },
       { to: "/users", label: "Users & Groups", icon: Users },
     ],
   },
 ];
+
+interface PluginItem {
+  id: string;
+  name: string;
+  icon: string;
+  section: string;
+}
 
 const allNavItems = navGroups.flatMap((g) => g.items);
 
@@ -62,11 +81,61 @@ export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
   const [sudoError, setSudoError] = useState("");
   const [elevating, setElevating] = useState(false);
   const [globalMenu, setGlobalMenu] = useState<{ x: number; y: number } | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [plugins, setPlugins] = useState<PluginItem[]>([]);
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null);
+  const [showUpdateModal, setShowUpdateModal] = useState(false);
+
+  const checkUpdates = (force = false) => {
+    fetch(`/api/system/update/check${force ? "?force=1" : ""}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: UpdateInfo | null) => {
+        if (d) setUpdateInfo(d);
+      })
+      .catch(() => {});
+  };
+
+  useEffect(() => {
+    fetch("/api/plugins")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (Array.isArray(d?.plugins)) setPlugins(d.plugins);
+      })
+      .catch(() => {});
+    checkUpdates(false);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  const dynamicGroups = plugins.length
+    ? [
+        ...navGroups,
+        {
+          title: "Extensions",
+          items: plugins.map((p) => ({
+            to: `/ext/${p.id}`,
+            label: p.name,
+            icon: p.icon === "box" ? Box : Puzzle,
+          })),
+        },
+      ]
+    : navGroups;
+
+  const combinedNavItems = dynamicGroups.flatMap((g) => g.items);
 
   const activeNav =
-    allNavItems.find((item) =>
+    combinedNavItems.find((item) =>
       item.to === "/" ? location.pathname === "/" : location.pathname.startsWith(item.to)
-    ) ?? allNavItems[0];
+    ) ?? combinedNavItems[0];
 
   const handleElevate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -120,14 +189,14 @@ export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
 
   return (
     <div
-      className="flex min-h-screen gap-4 p-4"
+      className="flex h-screen gap-4 overflow-hidden p-4"
       onContextMenu={(e) => {
         if (isEditableTarget(e.target)) return;
         e.preventDefault();
         setGlobalMenu({ x: e.clientX, y: e.clientY });
       }}
     >
-      <aside className="liquid-glass flex w-64 shrink-0 flex-col justify-between rounded-2xl p-4">
+      <aside className="liquid-glass flex h-full w-64 shrink-0 flex-col justify-between overflow-y-auto rounded-2xl p-4">
         <div className="space-y-6">
           {/* Brand Header */}
           <div className="flex items-center gap-3 px-2 pt-1">
@@ -137,14 +206,14 @@ export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
             <div className="min-w-0">
               <div className="text-xl font-bold tracking-tight text-white">SysDeck</div>
               <div className="text-[11px] font-medium tracking-wide text-zinc-400">
-                System Console
+                {updateInfo?.current_version ? `v${updateInfo.current_version} · ` : ""}System Console
               </div>
             </div>
           </div>
 
           {/* Grouped Navigation */}
           <nav className="space-y-5">
-            {navGroups.map((group) => (
+            {dynamicGroups.map((group) => (
               <div key={group.title} className="space-y-1.5">
                 <div className="px-3 text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
                   {group.title}
@@ -216,7 +285,7 @@ export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
         </div>
       </aside>
 
-      <div className="flex min-w-0 flex-1 flex-col gap-3">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
         {/* Top Navbar with Administrative (sudo) Elevation */}
         <header className="liquid-glass flex items-center justify-between rounded-2xl px-5 py-3">
           <div className="flex items-center gap-2.5">
@@ -227,6 +296,29 @@ export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
           </div>
 
           <div className="flex items-center gap-3">
+            {updateInfo?.update_available && (
+              <button
+                type="button"
+                onClick={() => setShowUpdateModal(true)}
+                className="flex items-center gap-1.5 rounded-xl border border-brand/45 bg-brand/20 px-3 py-1.5 text-xs font-semibold text-brand transition hover:bg-brand/30"
+              >
+                <ArrowUpCircle className="h-3.5 w-3.5" />
+                <span>Update v{updateInfo.latest_version}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              className="hidden items-center gap-2 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs text-zinc-400 transition hover:bg-white/10 hover:text-white md:flex"
+            >
+              <Search className="h-3.5 w-3.5" />
+              <span>Quick Jump</span>
+              <kbd className="rounded border border-white/15 bg-black/40 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
+                Ctrl+K
+              </kbd>
+            </button>
+
             <span className="hidden text-xs text-zinc-400 sm:inline">
               Signed in as <strong className="text-zinc-100">{user.username}</strong>
             </span>
@@ -266,6 +358,22 @@ export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
           y={globalMenu.y}
           items={globalMenuItems}
           onClose={() => setGlobalMenu(null)}
+        />
+      )}
+
+      <CommandPalette
+        open={paletteOpen}
+        plugins={plugins}
+        onClose={() => setPaletteOpen(false)}
+        onLogout={onLogout}
+      />
+
+      {showUpdateModal && updateInfo && (
+        <UpdateModal
+          info={updateInfo}
+          isAdmin={user.is_admin}
+          onRefresh={() => checkUpdates(true)}
+          onClose={() => setShowUpdateModal(false)}
         />
       )}
 

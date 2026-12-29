@@ -110,10 +110,17 @@ export default function OverviewPage({ currentUser }: OverviewPageProps) {
 
     loadMetrics();
     loadLogs();
-    const id = setInterval(loadMetrics, 2000);
+    const id = window.setInterval(() => {
+      if (!document.hidden) loadMetrics();
+    }, 2000);
+    const onVis = () => {
+      if (!document.hidden) loadMetrics();
+    };
+    document.addEventListener("visibilitychange", onVis);
     return () => {
       controller.abort();
-      clearInterval(id);
+      window.clearInterval(id);
+      document.removeEventListener("visibilitychange", onVis);
     };
   }, [loadLogs]);
 
@@ -207,7 +214,7 @@ export default function OverviewPage({ currentUser }: OverviewPageProps) {
 
   return (
     <div
-      className="flex flex-col gap-4 lg:h-[calc(100vh-6.25rem)]"
+      className="flex flex-col gap-4 lg:h-full lg:min-h-0"
       onContextMenu={(e) => {
         if (isEditableTarget(e.target)) return;
         e.preventDefault();

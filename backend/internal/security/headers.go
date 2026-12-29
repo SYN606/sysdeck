@@ -10,18 +10,26 @@ import (
 func HeadersMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
-		h.Set("X-Frame-Options", "DENY")
+		isPlugin := strings.HasPrefix(r.URL.Path, "/plugins/")
+		frameOpt := "DENY"
+		frameAncestors := "'none'"
+		if isPlugin {
+			frameOpt = "SAMEORIGIN"
+			frameAncestors = "'self'"
+		}
+		h.Set("X-Frame-Options", frameOpt)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
 		h.Set("Content-Security-Policy",
 			"default-src 'self'; "+
-				"script-src 'self'; "+
+				"script-src 'self' 'unsafe-inline'; "+
 				"style-src 'self' 'unsafe-inline'; "+
 				"img-src 'self' data: blob:; "+
 				"font-src 'self' data:; "+
 				"connect-src 'self' ws: wss:; "+
-				"frame-ancestors 'none'; "+
+				"frame-src 'self'; "+
+				"frame-ancestors "+frameAncestors+"; "+
 				"base-uri 'self'; "+
 				"form-action 'self'")
 

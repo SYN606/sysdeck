@@ -81,7 +81,6 @@ body {
     radial-gradient(circle at 88% 18%, rgba(var(--brand-rgb), 0.08), transparent 38%),
     radial-gradient(circle at 75% 88%, rgba(var(--brand-rgb), 0.06), transparent 42%),
     linear-gradient(180deg, #07070a 0%, #030305 100%);
-  background-attachment: fixed;
 }
 
 /* Apple-style Liquid Glass surfaces */
@@ -91,12 +90,13 @@ body {
     rgba(255, 255, 255, 0.08) 0%,
     rgba(255, 255, 255, 0.025) 100%
   );
-  backdrop-filter: blur(14px) saturate(145%);
-  -webkit-backdrop-filter: blur(14px) saturate(145%);
+  backdrop-filter: blur(10px) saturate(135%);
+  -webkit-backdrop-filter: blur(10px) saturate(135%);
   border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.24),
     0 16px 40px rgba(0, 0, 0, 0.6);
+  contain: layout style;
 }
 
 .liquid-card {
@@ -105,12 +105,19 @@ body {
     rgba(255, 255, 255, 0.065) 0%,
     rgba(255, 255, 255, 0.02) 100%
   );
-  backdrop-filter: blur(10px) saturate(135%);
-  -webkit-backdrop-filter: blur(10px) saturate(135%);
+  backdrop-filter: blur(6px) saturate(125%);
+  -webkit-backdrop-filter: blur(6px) saturate(125%);
   border: 1px solid rgba(255, 255, 255, 0.11);
   box-shadow:
     inset 0 1px 0 rgba(255, 255, 255, 0.18),
     0 8px 24px rgba(0, 0, 0, 0.45);
+  contain: layout style;
+}
+
+/* Skip off-screen row layout & paint in large tables/lists */
+.perf-row {
+  content-visibility: auto;
+  contain-intrinsic-size: 40px;
 }
 
 /* Floating overlays (context menus, modals) */
@@ -154,18 +161,38 @@ body {
   color: #ffffff;
 }
 
-/* Custom scrollbar */
+/* Custom scrollbar (Chrome & Safari) */
 ::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
+  width: 8px;
+  height: 8px;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.16);
-  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.18);
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(var(--brand-rgb), 0.45);
+  background: rgba(var(--brand-rgb), 0.55);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+/* Firefox fallback without overriding Chrome/Safari ::-webkit-scrollbar */
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+  }
 }

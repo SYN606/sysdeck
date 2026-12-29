@@ -1,5 +1,6 @@
 import { Suspense, lazy, useEffect, useState } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
 import { Navigate, Route, Routes } from "react-router-dom";
 import Layout from "./components/Layout";
 import OsLogo from "./components/OsLogo";
@@ -8,13 +9,17 @@ import { applyDistroTheme } from "./utils/distroTheme";
 import type { UserIdentity } from "./types";
 
 const OverviewPage = lazy(() => import("./pages/OverviewPage"));
+const ProcessesPage = lazy(() => import("./pages/ProcessesPage"));
 const FilesPage = lazy(() => import("./pages/FilesPage"));
 const TerminalPage = lazy(() => import("./pages/TerminalPage"));
 const ServicesPage = lazy(() => import("./pages/ServicesPage"));
+const TasksPage = lazy(() => import("./pages/TasksPage"));
 const LogsPage = lazy(() => import("./pages/LogsPage"));
 const NetworkPage = lazy(() => import("./pages/NetworkPage"));
 const FirewallPage = lazy(() => import("./pages/FirewallPage"));
+const AccessPage = lazy(() => import("./pages/AccessPage"));
 const UsersPage = lazy(() => import("./pages/UsersPage"));
+const PluginPage = lazy(() => import("./pages/PluginPage"));
 
 function PageFallback() {
   return (
@@ -40,9 +45,13 @@ export default function App() {
         if (host.hostname) {
           document.title = `SysDeck · ${host.hostname}`;
         }
-        let svg = renderToStaticMarkup(
-          <OsLogo osId={host.os_id} osIdLike={host.os_id_like} />
-        );
+        const container = document.createElement("div");
+        const root = createRoot(container);
+        flushSync(() => {
+          root.render(<OsLogo osId={host.os_id} osIdLike={host.os_id_like} />);
+        });
+        let svg = container.innerHTML;
+        root.unmount();
         if (!svg.includes("xmlns=")) {
           svg = svg.replace("<svg", '<svg xmlns="http://www.w3.org/2000/svg"');
         }
@@ -55,7 +64,7 @@ export default function App() {
         }
         link.href = `data:image/svg+xml,${encodeURIComponent(svg)}`;
       })
-      .catch(() => {});
+      .catch(() => { });
   }, []);
 
   const handleLogout = async () => {
@@ -98,6 +107,16 @@ export default function App() {
           }
         />
         <Route
+          path="processes"
+          element={
+            user ? (
+              <Suspense fallback={<PageFallback />}>
+                <ProcessesPage currentUser={user} />
+              </Suspense>
+            ) : null
+          }
+        />
+        <Route
           path="files"
           element={
             <Suspense fallback={<PageFallback />}>
@@ -119,6 +138,16 @@ export default function App() {
             user ? (
               <Suspense fallback={<PageFallback />}>
                 <ServicesPage currentUser={user} />
+              </Suspense>
+            ) : null
+          }
+        />
+        <Route
+          path="tasks"
+          element={
+            user ? (
+              <Suspense fallback={<PageFallback />}>
+                <TasksPage currentUser={user} />
               </Suspense>
             ) : null
           }
@@ -152,6 +181,16 @@ export default function App() {
           }
         />
         <Route
+          path="access"
+          element={
+            user ? (
+              <Suspense fallback={<PageFallback />}>
+                <AccessPage currentUser={user} />
+              </Suspense>
+            ) : null
+          }
+        />
+        <Route
           path="users"
           element={
             user ? (
@@ -159,6 +198,14 @@ export default function App() {
                 <UsersPage currentUser={user} />
               </Suspense>
             ) : null
+          }
+        />
+        <Route
+          path="ext/:pluginId"
+          element={
+            <Suspense fallback={<PageFallback />}>
+              <PluginPage />
+            </Suspense>
           }
         />
       </Route>

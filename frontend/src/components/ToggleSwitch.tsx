@@ -2,14 +2,16 @@ interface ToggleSwitchProps {
   checked: boolean;
   onChange: (val: boolean) => void;
   label?: string;
+  disabled?: boolean;
 }
 
-export default function ToggleSwitch({ checked, onChange, label }: ToggleSwitchProps) {
+export default function ToggleSwitch({ checked, onChange, label, disabled = false }: ToggleSwitchProps) {
   return (
     <button
       type="button"
+      disabled={disabled}
       onClick={() => onChange(!checked)}
-      className="flex items-center gap-2.5 text-xs text-zinc-200"
+      className="flex items-center gap-2.5 text-xs text-zinc-200 disabled:opacity-50"
       role="switch"
       aria-checked={checked}
     >

@@ -17,9 +17,14 @@ import (
 	"github.com/user/sysdeck/internal/logs"
 	"github.com/user/sysdeck/internal/metrics"
 	"github.com/user/sysdeck/internal/network"
+	"github.com/user/sysdeck/internal/plugins"
+	"github.com/user/sysdeck/internal/processes"
 	"github.com/user/sysdeck/internal/pty"
 	"github.com/user/sysdeck/internal/security"
 	"github.com/user/sysdeck/internal/services"
+	"github.com/user/sysdeck/internal/ssh"
+	"github.com/user/sysdeck/internal/tasks"
+	"github.com/user/sysdeck/internal/updater"
 	"github.com/user/sysdeck/internal/users"
 )
 
@@ -50,6 +55,7 @@ func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 			"distribution": distro,
 			"os_id":        osID,
 			"os_id_like":   osIDLike,
+			"version":      config.Version,
 		})
 	})
 
@@ -164,6 +170,23 @@ func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 	})))
 
 	mux.Handle("GET /api/metrics", requireAuth(http.HandlerFunc(metrics.HandleSnapshot)))
+	mux.Handle("GET /api/system/update/check", requireAuth(http.HandlerFunc(updater.HandleCheck)))
+	mux.Handle("POST /api/system/update/apply", requireAuth(http.HandlerFunc(updater.HandleApply)))
+	mux.Handle("GET /api/plugins", requireAuth(http.HandlerFunc(plugins.HandleList)))
+	mux.Handle("GET /plugins/{id}/", requireAuth(http.HandlerFunc(plugins.HandleAsset)))
+	mux.Handle("GET /plugins/{id}/{rest...}", requireAuth(http.HandlerFunc(plugins.HandleAsset)))
+	mux.Handle("/api/plugins/{id}/sock/{rest...}", requireAuth(http.HandlerFunc(plugins.HandleSocketProxy)))
+	mux.Handle("/api/plugins/{id}/kube/{rest...}", requireAuth(http.HandlerFunc(plugins.HandleKubeProxy)))
+	mux.Handle("GET /api/processes", requireAuth(http.HandlerFunc(processes.HandleSnapshot)))
+	mux.Handle("POST /api/processes/signal", requireAuth(http.HandlerFunc(processes.HandleSignal)))
+	mux.Handle("GET /api/tasks", requireAuth(http.HandlerFunc(tasks.HandleList)))
+	mux.Handle("POST /api/tasks/timer/action", requireAuth(http.HandlerFunc(tasks.HandleTimerAction)))
+	mux.Handle("POST /api/tasks/cron", requireAuth(http.HandlerFunc(tasks.HandleCronCreate)))
+	mux.Handle("DELETE /api/tasks/cron", requireAuth(http.HandlerFunc(tasks.HandleCronDelete)))
+	mux.Handle("GET /api/ssh/status", requireAuth(http.HandlerFunc(ssh.HandleStatus)))
+	mux.Handle("POST /api/ssh/keys", requireAuth(http.HandlerFunc(ssh.HandleAddKey)))
+	mux.Handle("DELETE /api/ssh/keys", requireAuth(http.HandlerFunc(ssh.HandleRemoveKey)))
+	mux.Handle("POST /api/ssh/config", requireAuth(http.HandlerFunc(ssh.HandleUpdateConfig)))
 	mux.Handle("GET /api/system/logs", requireAuth(http.HandlerFunc(metrics.HandleLogs)))
 	mux.Handle("POST /api/system/hostname", requireAuth(http.HandlerFunc(metrics.HandleSetHostname)))
 	mux.Handle("POST /api/system/power", requireAuth(http.HandlerFunc(metrics.HandlePower)))

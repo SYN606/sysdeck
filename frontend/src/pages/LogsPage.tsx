@@ -260,7 +260,7 @@ export default function LogsPage() {
 
   return (
     <div
-      className="liquid-glass flex h-[calc(100vh-6.25rem)] flex-col overflow-hidden rounded-2xl"
+      className="liquid-glass flex h-full min-h-0 flex-col overflow-hidden rounded-2xl"
       onContextMenu={(e) => {
         if (isEditableTarget(e.target)) return;
         e.preventDefault();
