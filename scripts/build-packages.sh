@@ -17,7 +17,7 @@ esac
 
 if [ ! -x "$BIN_PATH" ]; then
   echo "==> Building SysDeck first..."
-  SYSDECK_VERSION="$VERSION" "$ROOT_DIR/run.sh" --build-only
+  SYSDECK_VERSION="$VERSION" bash "$ROOT_DIR/run.sh" --build-only
 fi
 
 mkdir -p "$DIST_DIR"

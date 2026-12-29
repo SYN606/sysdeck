@@ -1,10 +1,11 @@
 [Unit]
 Description=SysDeck Linux Administration Dashboard
-After=network.target
+After=network-online.target tailscaled.service
+Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/sysdeck --listen :9090
+ExecStart=/usr/local/bin/sysdeck --listen :9090 --tls-self-signed
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=false

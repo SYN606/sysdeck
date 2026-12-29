@@ -12,6 +12,7 @@ INSTALL_DEPS=0
 NO_BUILD=0
 UNINSTALL=0
 ENABLE_SERVICE=1
+ENABLE_TAILSCALE=0
 
 usage() {
   cat <<EOF
@@ -21,6 +22,7 @@ Options:
   --deps         Install distro build prerequisites (go, gcc, libpam-dev, bun)
   --no-build     Skip building bin/sysdeck (install existing binary)
   --no-enable    Install files without enabling/starting systemd service
+  --tailscale    Configure persistent 'tailscale serve --bg https+insecure://127.0.0.1:9090'
   --uninstall    Stop service and remove SysDeck binary, PAM config, and unit file
   -h, --help     Show this help message
 EOF
@@ -31,6 +33,7 @@ for arg in "$@"; do
     --deps)      INSTALL_DEPS=1 ;;
     --no-build)  NO_BUILD=1 ;;
     --no-enable) ENABLE_SERVICE=0 ;;
+    --tailscale) ENABLE_TAILSCALE=1 ;;
     --uninstall) UNINSTALL=1 ;;
     -h|--help)   usage; exit 0 ;;
     *) echo "Unknown option: $arg" >&2; usage; exit 1 ;;
@@ -91,16 +94,28 @@ if [ "$INSTALL_DEPS" -eq 1 ]; then
   TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6 || echo "$HOME")"
   if [ ! -x "$TARGET_HOME/.bun/bin/bun" ] && ! command -v bun >/dev/null 2>&1 && ! command -v npm >/dev/null 2>&1; then
     echo "==> Installing Bun for $TARGET_USER..."
-    su - "$TARGET_USER" -c 'curl -fsSL https://bun.sh/install | bash'
+    su -s /bin/bash - "$TARGET_USER" -c 'curl -fsSL https://bun.sh/install | bash'
   fi
 fi
 
 if [ "$NO_BUILD" -eq 0 ]; then
+  if [ ! -f "$ROOT_DIR/run.sh" ]; then
+    echo "Error: $ROOT_DIR/run.sh not found." >&2
+    exit 1
+  fi
+  chmod +x "$ROOT_DIR/run.sh" 2>/dev/null || true
   echo "==> Building SysDeck..."
-  if [ -n "${SUDO_USER:-}" ]; then
-    su - "$SUDO_USER" -c "cd '$ROOT_DIR' && ./run.sh --build-only"
+  build_ok=0
+  if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != "root" ]; then
+    su -s /bin/bash - "$SUDO_USER" -c "cd '$ROOT_DIR' && bash ./run.sh --build-only" && build_ok=1 || build_ok=0
   else
-    "$ROOT_DIR/run.sh" --build-only
+    bash "$ROOT_DIR/run.sh" --build-only && build_ok=1 || build_ok=0
+  fi
+  if [ "$build_ok" -ne 1 ]; then
+    echo "" >&2
+    echo "Error: SysDeck build failed." >&2
+    echo "Hint: If Go, GCC, PAM headers, or Bun/Node are missing, run: sudo ./install.sh --deps" >&2
+    exit 1
   fi
 fi
 
@@ -142,7 +157,16 @@ mkdir -p "$PLUGINS_DIR"
 if [ "$ENABLE_SERVICE" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
   systemctl daemon-reload
   systemctl enable --now sysdeck
-  echo "✓ SysDeck installed and running on :9090 (systemctl status sysdeck)"
+  echo "✓ SysDeck installed and running on https://0.0.0.0:9090 (systemctl status sysdeck)"
 else
   echo "✓ SysDeck installed to $BIN_DST"
+fi
+
+if [ "$ENABLE_TAILSCALE" -eq 1 ]; then
+  if command -v tailscale >/dev/null 2>&1; then
+    tailscale serve --bg https+insecure://127.0.0.1:9090
+    echo "✓ Tailscale Serve configured (persists across reboots)"
+  else
+    echo "Warning: 'tailscale' CLI not found; skipping Tailscale Serve setup." >&2
+  fi
 fi
