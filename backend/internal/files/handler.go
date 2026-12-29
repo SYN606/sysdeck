@@ -16,7 +16,9 @@ import (
 )
 
 const (
-	maxUploadBytes      int64 = 512 << 20 // 512 MB max upload request body
+	maxUploadBytes      int64 = 32 << 30  // 32 GB max upload request body
+	maxReadBytes        int64 = 16 << 20  // 16 MB max text editor file size
+	maxWriteBodyBytes   int64 = 20 << 20  // 20 MB max JSON write request body
 	maxExtractTotal     int64 = 1 << 30   // 1 GB max total uncompressed size
 	maxExtractEntrySize int64 = 256 << 20 // 256 MB max per extracted file
 )
@@ -193,8 +195,8 @@ func HandleRead(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "not a readable file", http.StatusBadRequest)
 		return
 	}
-	if info.Size() > 2*1024*1024 {
-		http.Error(w, "file exceeds 2MB editor limit", http.StatusRequestEntityTooLarge)
+	if info.Size() > maxReadBytes {
+		http.Error(w, "file exceeds 16MB editor limit", http.StatusRequestEntityTooLarge)
 		return
 	}
 
@@ -218,6 +220,7 @@ type writeRequest struct {
 // HandleWrite saves updated text content to an existing or new file.
 func HandleWrite(w http.ResponseWriter, r *http.Request) {
 	user, _ := auth.UserFromContext(r.Context())
+	r.Body = http.MaxBytesReader(w, r.Body, maxWriteBodyBytes)
 	var req writeRequest
 	if err := httputil.DecodeJSON(r, &req); err != nil {
 		http.Error(w, "invalid request body", http.StatusBadRequest)
@@ -377,62 +380,86 @@ func HandleDelete(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "deleted"})
 }
 
-// HandleUpload saves one or more multipart-uploaded files into the target folder.
+// HandleUpload streams one or more multipart-uploaded files directly into the target folder.
 func HandleUpload(w http.ResponseWriter, r *http.Request) {
 	user, _ := auth.UserFromContext(r.Context())
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
-	if err := r.ParseMultipartForm(32 << 20); err != nil {
-		http.Error(w, "invalid or oversized multipart upload (max 512MB): "+err.Error(), http.StatusRequestEntityTooLarge)
+
+	mr, err := r.MultipartReader()
+	if err != nil {
+		http.Error(w, "invalid multipart upload: "+err.Error(), http.StatusBadRequest)
 		return
 	}
 
-	targetDir := r.FormValue("path")
-	if strings.TrimSpace(targetDir) == "" {
-		targetDir = user.HomeDir
-	}
-	cleanDir := filepath.Clean(targetDir)
-	if err := ensureModifyAllowed(user, cleanDir); err != nil {
-		http.Error(w, err.Error(), http.StatusForbidden)
-		return
-	}
+	targetDir := strings.TrimSpace(r.URL.Query().Get("path"))
+	saved := make([]string, 0, 4)
 
-	files := r.MultipartForm.File["files"]
-	if len(files) == 0 {
-		http.Error(w, "no files provided", http.StatusBadRequest)
-		return
-	}
+	for {
+		part, err := mr.NextPart()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			http.Error(w, "upload failed (max 32GB): "+err.Error(), http.StatusRequestEntityTooLarge)
+			return
+		}
 
-	saved := make([]string, 0, len(files))
-	for _, fh := range files {
-		baseName := filepath.Base(fh.Filename)
-		if baseName == "." || baseName == ".." || baseName == "" {
+		if part.FormName() == "path" && part.FileName() == "" {
+			b, _ := io.ReadAll(io.LimitReader(part, 4096))
+			part.Close()
+			if v := strings.TrimSpace(string(b)); v != "" {
+				targetDir = v
+			}
 			continue
 		}
-		destPath := filepath.Join(cleanDir, baseName)
-		if err := ensureModifyAllowed(user, destPath); err != nil {
+
+		if part.FormName() != "files" || part.FileName() == "" {
+			part.Close()
+			continue
+		}
+
+		if targetDir == "" {
+			targetDir = user.HomeDir
+		}
+		cleanDir := filepath.Clean(targetDir)
+		if err := ensureModifyAllowed(user, cleanDir); err != nil {
+			part.Close()
 			http.Error(w, err.Error(), http.StatusForbidden)
 			return
 		}
 
-		src, err := fh.Open()
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+		baseName := filepath.Base(part.FileName())
+		if baseName == "." || baseName == ".." || baseName == "" {
+			part.Close()
+			continue
+		}
+		destPath := filepath.Join(cleanDir, baseName)
+		if err := ensureModifyAllowed(user, destPath); err != nil {
+			part.Close()
+			http.Error(w, err.Error(), http.StatusForbidden)
 			return
 		}
+
 		dst, err := os.OpenFile(destPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0644)
 		if err != nil {
-			src.Close()
+			part.Close()
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		_, copyErr := io.Copy(dst, src)
-		src.Close()
+		_, copyErr := io.Copy(dst, part)
+		part.Close()
 		dst.Close()
 		if copyErr != nil {
-			http.Error(w, copyErr.Error(), http.StatusInternalServerError)
+			_ = os.Remove(destPath)
+			http.Error(w, "upload interrupted: "+copyErr.Error(), http.StatusBadRequest)
 			return
 		}
 		saved = append(saved, destPath)
+	}
+
+	if len(saved) == 0 {
+		http.Error(w, "no files provided", http.StatusBadRequest)
+		return
 	}
 
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{

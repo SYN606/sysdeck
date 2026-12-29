@@ -17,6 +17,7 @@ import {
   RefreshCw,
   Trash2,
   Upload,
+  X,
 } from "lucide-react";
 import ConfirmModal from "../components/ConfirmModal";
 import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
@@ -82,8 +83,21 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
   const [deleting, setDeleting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [uploading, setUploading] = useState(false);
+  const [transfer, setTransfer] = useState<{
+    kind: "upload" | "download";
+    label: string;
+    loaded: number;
+    total: number;
+  } | null>(null);
+  const transferAbortRef = useRef<(() => void) | null>(null);
   const [dragActive, setDragActive] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    return () => {
+      transferAbortRef.current?.();
+    };
+  }, []);
 
   const [menuState, setMenuState] = useState<{
     x: number;
@@ -313,31 +327,149 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
     }
   };
 
-  const handleUploadFiles = async (fileList: FileList | null) => {
+  const handleUploadFiles = (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
+    const totalBytes = files.reduce((acc, f) => acc + f.size, 0);
+    const label =
+      files.length === 1
+        ? `Uploading ${files[0].name}`
+        : `Uploading ${files.length} files`;
+
     setUploading(true);
     setError("");
+    setTransfer({ kind: "upload", label, loaded: 0, total: totalBytes });
+
+    const form = new FormData();
+    form.append("path", path);
+    files.forEach((f) => form.append("files", f));
+
+    const xhr = new XMLHttpRequest();
+    transferAbortRef.current = () => xhr.abort();
+
+    xhr.upload.onprogress = (ev) => {
+      const total = ev.lengthComputable && ev.total > 0 ? ev.total : totalBytes;
+      setTransfer({ kind: "upload", label, loaded: ev.loaded, total });
+    };
+
+    xhr.onload = () => {
+      transferAbortRef.current = null;
+      setUploading(false);
+      setTransfer(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      if (xhr.status >= 200 && xhr.status < 300) {
+        loadDir(path);
+      } else {
+        setError(xhr.responseText || `Upload failed (${xhr.status})`);
+      }
+    };
+
+    xhr.onerror = () => {
+      transferAbortRef.current = null;
+      setUploading(false);
+      setTransfer(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      setError("Network error during upload.");
+    };
+
+    xhr.onabort = () => {
+      transferAbortRef.current = null;
+      setUploading(false);
+      setTransfer(null);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    };
+
+    xhr.open("POST", `/api/files/upload?path=${encodeURIComponent(path)}`);
+    xhr.send(form);
+  };
+
+  const streamDownload = async (
+    url: string,
+    init: RequestInit | undefined,
+    filename: string,
+    knownTotal = 0
+  ) => {
+    const controller = new AbortController();
+    transferAbortRef.current = () => controller.abort();
+    setError("");
+    setTransfer({
+      kind: "download",
+      label: `Downloading ${filename}`,
+      loaded: 0,
+      total: knownTotal,
+    });
+
     try {
-      const form = new FormData();
-      form.append("path", path);
-      Array.from(fileList).forEach((f) => form.append("files", f));
-      const res = await fetch("/api/files/upload", { method: "POST", body: form });
+      const res = await fetch(url, { ...init, signal: controller.signal });
       if (!res.ok) {
-        setError(await res.text());
+        setError((await res.text()) || `Download failed (${res.status})`);
         return;
       }
-      loadDir(path);
+
+      const headerLen = Number(res.headers.get("Content-Length") || 0);
+      const total = headerLen > 0 ? headerLen : knownTotal;
+      const reader = res.body?.getReader();
+
+      if (!reader) {
+        const blob = await res.blob();
+        const blobUrl = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = blobUrl;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(blobUrl);
+        return;
+      }
+
+      const chunks: Uint8Array[] = [];
+      let loaded = 0;
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          chunks.push(value);
+          loaded += value.byteLength;
+          setTransfer({
+            kind: "download",
+            label: `Downloading ${filename}`,
+            loaded,
+            total,
+          });
+        }
+      }
+
+      const blob = new Blob(chunks as BlobPart[]);
+      const blobUrl = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = blobUrl;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(blobUrl);
+    } catch (err) {
+      if ((err as Error).name !== "AbortError") {
+        setError(err instanceof Error ? err.message : "Download failed");
+      }
     } finally {
-      setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
+      transferAbortRef.current = null;
+      setTransfer(null);
     }
   };
 
   const handleDownload = (entry: FileEntry) => {
     const url = `/api/files/download?path=${encodeURIComponent(entry.path)}`;
+    const filename = entry.is_dir ? `${entry.name}.zip` : entry.name;
+    // Stream files up to 256 MB with live progress; use native browser streaming for huge files/folders.
+    if (!entry.is_dir && entry.size <= 256 * 1024 * 1024) {
+      void streamDownload(url, undefined, filename, entry.size);
+      return;
+    }
     const a = document.createElement("a");
     a.href = url;
-    a.download = entry.is_dir ? `${entry.name}.zip` : entry.name;
+    a.download = filename;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -381,31 +513,18 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
     }
   };
 
-  const handleBatchDownloadZip = async () => {
+  const handleBatchDownloadZip = () => {
     const paths = Array.from(selected);
     if (paths.length === 0) return;
-    try {
-      const res = await fetch("/api/files/zip-download", {
+    void streamDownload(
+      "/api/files/zip-download",
+      {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ paths }),
-      });
-      if (!res.ok) {
-        setError(await res.text());
-        return;
-      }
-      const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = "sysdeck-selection.zip";
-      document.body.appendChild(a);
-      a.click();
-      a.remove();
-      URL.revokeObjectURL(url);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to download archive");
-    }
+      },
+      "sysdeck-selection.zip"
+    );
   };
 
   const handleBatchDelete = () => {
@@ -598,6 +717,48 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
         {error && (
           <div className="border-b border-red-400/25 bg-red-500/10 px-4 py-2 text-sm text-red-300">
             {error}
+          </div>
+        )}
+
+        {transfer && (
+          <div className="border-b border-brand/25 bg-brand/[0.08] px-4 py-2.5 text-xs">
+            <div className="mb-1.5 flex items-center justify-between gap-3">
+              <div className="flex min-w-0 items-center gap-2 font-medium text-white">
+                {transfer.kind === "upload" ? (
+                  <Upload className="h-3.5 w-3.5 shrink-0 text-brand" />
+                ) : (
+                  <Download className="h-3.5 w-3.5 shrink-0 text-brand" />
+                )}
+                <span className="truncate">{transfer.label}</span>
+              </div>
+              <div className="flex shrink-0 items-center gap-3 font-mono text-zinc-300">
+                <span>
+                  {transfer.total > 0
+                    ? `${Math.min(100, Math.round((transfer.loaded / transfer.total) * 100))}% · ${formatBytes(transfer.loaded)} / ${formatBytes(transfer.total)}`
+                    : formatBytes(transfer.loaded)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => transferAbortRef.current?.()}
+                  title="Cancel transfer"
+                  className="rounded p-0.5 text-zinc-400 hover:bg-white/10 hover:text-white"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+            <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+              {transfer.total > 0 ? (
+                <div
+                  className="h-full rounded-full bg-brand transition-all duration-150"
+                  style={{
+                    width: `${Math.min(100, Math.round((transfer.loaded / transfer.total) * 100))}%`,
+                  }}
+                />
+              ) : (
+                <div className="h-full w-1/3 animate-pulse rounded-full bg-brand" />
+              )}
+            </div>
           </div>
         )}
 

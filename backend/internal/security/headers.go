@@ -68,7 +68,7 @@ func SameOriginMiddleware(next http.Handler) http.Handler {
 func MaxBodyMiddleware(maxBytes int64) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path != "/api/files/upload" && r.Body != nil {
+			if r.URL.Path != "/api/files/upload" && r.URL.Path != "/api/files/write" && r.Body != nil {
 				r.Body = http.MaxBytesReader(w, r.Body, maxBytes)
 			}
 			next.ServeHTTP(w, r)
