@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/user/sysdeck/internal/auth"
@@ -68,13 +69,42 @@ func HandleStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	activeOut, activeErr := cmdexec.Output(ctx, 5*time.Second, "systemctl", "is-active", "firewalld")
-	svcActive := activeErr == nil && strings.TrimSpace(string(activeOut)) == "active"
+	selectedZone := strings.TrimSpace(r.URL.Query().Get("zone"))
+	if selectedZone != "" && !validNameRe.MatchString(selectedZone) {
+		selectedZone = ""
+	}
 
-	stateOut, stateErr := cmdexec.CombinedOutput(ctx, 5*time.Second, "firewall-cmd", "--state")
-	fwRunning := stateErr == nil && strings.TrimSpace(string(stateOut)) == "running"
+	var (
+		wg             sync.WaitGroup
+		defaultZoneOut []byte
+		defaultZoneErr error
+		zonesOut       []byte
+		listAllOut     []byte
+		listAllErr     error
+	)
 
-	if !fwRunning {
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		defaultZoneOut, defaultZoneErr = cmdexec.Output(ctx, 5*time.Second, "firewall-cmd", "--get-default-zone")
+	}()
+	go func() {
+		defer wg.Done()
+		zonesOut, _ = cmdexec.Output(ctx, 5*time.Second, "firewall-cmd", "--get-zones")
+	}()
+	if selectedZone != "" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			listAllOut, listAllErr = cmdexec.Output(ctx, 10*time.Second, "firewall-cmd", "--zone="+selectedZone, "--list-all")
+		}()
+	}
+	wg.Wait()
+
+	if defaultZoneErr != nil {
+		activeOut, activeErr := cmdexec.Output(ctx, 5*time.Second, "systemctl", "is-active", "firewalld")
+		svcActive := activeErr == nil && strings.TrimSpace(string(activeOut)) == "active"
+
 		if svcActive && os.Geteuid() != 0 {
 			httputil.WriteJSON(w, http.StatusOK, map[string]any{
 				"available":           false,
@@ -95,19 +125,10 @@ func HandleStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	defaultZoneOut, _ := cmdexec.Output(ctx, 5*time.Second, "firewall-cmd", "--get-default-zone")
 	defaultZone := strings.TrimSpace(string(defaultZoneOut))
-
-	zonesOut, _ := cmdexec.Output(ctx, 5*time.Second, "firewall-cmd", "--get-zones")
 	zones := strings.Fields(string(zonesOut))
 
-	selectedZone := strings.TrimSpace(r.URL.Query().Get("zone"))
-	if selectedZone == "" || !validNameRe.MatchString(selectedZone) {
-		selectedZone = defaultZone
-	}
-
-	listAllOut, err := cmdexec.Output(ctx, 10*time.Second, "firewall-cmd", "--zone="+selectedZone, "--list-all")
-	if err != nil && selectedZone != defaultZone {
+	if selectedZone == "" || listAllErr != nil {
 		selectedZone = defaultZone
 		listAllOut, _ = cmdexec.Output(ctx, 10*time.Second, "firewall-cmd", "--zone="+selectedZone, "--list-all")
 	}
@@ -194,6 +215,37 @@ func runFirewallPermanentAndReload(ctx context.Context, args ...string) error {
 	}
 	if out, err := cmdexec.CombinedOutput(ctx, 20*time.Second, "firewall-cmd", "--reload"); err != nil {
 		return fmt.Errorf("%s", strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+// runFirewallRuntimeAndPermanent applies a rule to both runtime and permanent configs in parallel,
+// avoiding slow full-ruleset `firewall-cmd --reload` calls.
+func runFirewallRuntimeAndPermanent(ctx context.Context, args ...string) error {
+	permArgs := append([]string{"--permanent"}, args...)
+	var (
+		wg      sync.WaitGroup
+		rtOut   []byte
+		rtErr   error
+		permOut []byte
+		permErr error
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		rtOut, rtErr = cmdexec.CombinedOutput(ctx, 15*time.Second, "firewall-cmd", args...)
+	}()
+	go func() {
+		defer wg.Done()
+		permOut, permErr = cmdexec.CombinedOutput(ctx, 15*time.Second, "firewall-cmd", permArgs...)
+	}()
+	wg.Wait()
+
+	if rtErr != nil {
+		return fmt.Errorf("%s", strings.TrimSpace(string(rtOut)))
+	}
+	if permErr != nil {
+		return fmt.Errorf("%s", strings.TrimSpace(string(permOut)))
 	}
 	return nil
 }
@@ -300,7 +352,7 @@ func HandleSetMasquerade(w http.ResponseWriter, r *http.Request) {
 		flag = "--add-masquerade"
 	}
 	args := append(zoneFlag(req.Zone), flag)
-	if err := runFirewallPermanentAndReload(r.Context(), args...); err != nil {
+	if err := runFirewallRuntimeAndPermanent(r.Context(), args...); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -326,7 +378,7 @@ func HandleInterfaceAction(add bool) http.HandlerFunc {
 			flag = "--change-interface=" + strings.TrimSpace(req.Iface)
 		}
 		args := append(zoneFlag(req.Zone), flag)
-		if err := runFirewallPermanentAndReload(r.Context(), args...); err != nil {
+		if err := runFirewallRuntimeAndPermanent(r.Context(), args...); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -358,7 +410,7 @@ func HandlePortAction(add bool) http.HandlerFunc {
 			flag = "--add-port=" + port
 		}
 		args := append(zoneFlag(req.Zone), flag)
-		if err := runFirewallPermanentAndReload(r.Context(), args...); err != nil {
+		if err := runFirewallRuntimeAndPermanent(r.Context(), args...); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -390,7 +442,7 @@ func HandleServiceAction(add bool) http.HandlerFunc {
 			flag = "--add-service=" + svc
 		}
 		args := append(zoneFlag(req.Zone), flag)
-		if err := runFirewallPermanentAndReload(r.Context(), args...); err != nil {
+		if err := runFirewallRuntimeAndPermanent(r.Context(), args...); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -418,7 +470,7 @@ func HandleProtocolAction(add bool) http.HandlerFunc {
 			flag = "--add-protocol=" + proto
 		}
 		args := append(zoneFlag(req.Zone), flag)
-		if err := runFirewallPermanentAndReload(r.Context(), args...); err != nil {
+		if err := runFirewallRuntimeAndPermanent(r.Context(), args...); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -469,7 +521,7 @@ func HandleForwardPortAdd(w http.ResponseWriter, r *http.Request) {
 	}
 
 	args := append(zoneFlag(req.Zone), "--add-forward-port="+spec)
-	if err := runFirewallPermanentAndReload(r.Context(), args...); err != nil {
+	if err := runFirewallRuntimeAndPermanent(r.Context(), args...); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
@@ -490,7 +542,7 @@ func HandleForwardPortRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	args := append(zoneFlag(req.Zone), "--remove-forward-port="+strings.TrimSpace(req.Rule))
-	if err := runFirewallPermanentAndReload(r.Context(), args...); err != nil {
+	if err := runFirewallRuntimeAndPermanent(r.Context(), args...); err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
