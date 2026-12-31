@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -54,6 +55,36 @@ func generateSelfSignedCert() (tls.Certificate, error) {
 	}, nil
 }
 
+func runSystemctlAction(action string) {
+	if os.Geteuid() != 0 {
+		log.Fatalf("sysdeck %s must be run as root (use: sudo sysdeck %s)", action, action)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, "systemctl", action, "sysdeck").CombinedOutput(); err != nil {
+		msg := strings.TrimSpace(string(out))
+		if msg == "" {
+			msg = err.Error()
+		}
+		log.Fatalf("failed to %s sysdeck service: %s", action, msg)
+	}
+	fmt.Printf("✓ sysdeck service %sed\n", action)
+}
+
+func runLogsSubcommand(args []string) {
+	follow := len(args) > 0 && (args[0] == "-f" || args[0] == "--follow")
+	jArgs := []string{"-u", "sysdeck", "-n", "40", "--no-pager"}
+	if follow {
+		jArgs = []string{"-u", "sysdeck", "-n", "40", "-f"}
+	}
+	cmd := exec.Command("journalctl", jArgs...)
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		log.Fatalf("failed to read sysdeck logs: %v", err)
+	}
+}
+
 func handleSubcommand(args []string) bool {
 	if len(args) == 0 {
 		return false
@@ -66,6 +97,18 @@ func handleSubcommand(args []string) bool {
 		fmt.Printf("SysDeck v%s\n", config.Version)
 		return true
 	case "status":
+		if fc, err := config.ReadTOML(config.DefaultConfigPath); err == nil {
+			scheme := "http"
+			if fc.TLSSelfSigned || (fc.TLSCert != "" && fc.TLSKey != "") {
+				scheme = "https"
+			}
+			host := "127.0.0.1"
+			if fc.LAN {
+				host = "<local-ip>"
+			}
+			fmt.Printf("Config (%s): %s://%s:%d (LAN/Wi-Fi: %t, PAM: %s)\n\n",
+				config.DefaultConfigPath, scheme, host, fc.Port, fc.LAN, fc.PAMService)
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		out, err := exec.CommandContext(ctx, "systemctl", "status", "sysdeck", "--no-pager").CombinedOutput()
@@ -74,10 +117,21 @@ func handleSubcommand(args []string) bool {
 			os.Exit(1)
 		}
 		return true
+	case "start", "stop", "restart":
+		runSystemctlAction(args[0])
+		return true
+	case "logs":
+		runLogsSubcommand(args[1:])
+		return true
 	case "config":
 		runConfigSubcommand(args[1:])
 		return true
 	default:
+		if !strings.HasPrefix(args[0], "-") {
+			fmt.Fprintf(os.Stderr, "Unknown command: %q\n\n", args[0])
+			config.PrintUsage()
+			os.Exit(1)
+		}
 		return false
 	}
 }
@@ -196,19 +250,36 @@ func main() {
 		}
 	}
 
+	ln, err := net.Listen("tcp", cfg.ListenAddr)
+	if err != nil {
+		if errors.Is(err, syscall.EADDRINUSE) {
+			if exec.Command("systemctl", "is-active", "--quiet", "sysdeck").Run() == nil {
+				fmt.Fprintf(os.Stderr, "SysDeck service is already running on %s.\n"+
+					"  View status: sysdeck status\n"+
+					"  Change port: sudo sysdeck config --port <new-port>\n"+
+					"  Run another: sysdeck --port <new-port>\n", cfg.ListenAddr)
+				os.Exit(1)
+			}
+			fmt.Fprintf(os.Stderr, "Port %s is already in use by another process.\n"+
+				"  Try another port: sysdeck --port 9091\n", cfg.ListenAddr)
+			os.Exit(1)
+		}
+		log.Fatalf("failed to listen on %s: %v", cfg.ListenAddr, err)
+	}
+
 	go func() {
 		var err error
 		if cfg.TLSCert != "" && cfg.TLSKey != "" {
 			log.Printf("SysDeck listening on https://%s (PAM service: %s)", cfg.ListenAddr, cfg.PAMService)
-			err = srv.ListenAndServeTLS(cfg.TLSCert, cfg.TLSKey)
+			err = srv.ServeTLS(ln, cfg.TLSCert, cfg.TLSKey)
 		} else if cfg.TLSSelfSigned {
 			log.Printf("SysDeck listening on https://%s (self-signed TLS, PAM service: %s)", cfg.ListenAddr, cfg.PAMService)
-			err = srv.ListenAndServeTLS("", "")
+			err = srv.ServeTLS(ln, "", "")
 		} else {
 			log.Printf("SysDeck listening on %s (PAM service: %s)", cfg.ListenAddr, cfg.PAMService)
-			err = srv.ListenAndServe()
+			err = srv.Serve(ln)
 		}
-		if err != nil && err != http.ErrServerClosed {
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("server error: %v", err)
 		}
 	}()

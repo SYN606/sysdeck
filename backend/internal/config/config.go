@@ -162,6 +162,8 @@ Usage:
   sysdeck [flags]                   Start SysDeck server in the foreground
   sysdeck config [options]          Save settings to /etc/sysdeck/config.toml & restart
   sysdeck status                    Show systemd service status & active config
+  sysdeck start | stop | restart    Control the sysdeck systemd service
+  sysdeck logs [-f]                 View sysdeck service journal logs
   sysdeck version                   Print SysDeck version
   sysdeck help                      Show this help message
 
