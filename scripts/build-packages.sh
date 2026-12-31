@@ -93,7 +93,8 @@ EOF
   chmod 755 "$DEB_ROOT/DEBIAN/prerm"
 
   DEB_OUT="$DIST_DIR/sysdeck_${VERSION}_${DEB_ARCH}.deb"
-  dpkg-deb --root-owner-group --build "$DEB_ROOT" "$DEB_OUT"
+  echo "==> Building .deb package ($DEB_ARCH)..."
+  dpkg-deb --root-owner-group --build "$DEB_ROOT" "$DEB_OUT" >/dev/null
   echo "✓ Built $DEB_OUT"
 else
   echo "Skipping .deb build (dpkg-deb not found)"
@@ -128,6 +129,7 @@ cookie_secure = true
 EOF
 
   cat > "$RPM_TOP/SPECS/sysdeck.spec" <<EOF
+%global source_date_epoch_from_changelog 0
 Name:           sysdeck
 Version:        $VERSION
 Release:        1%{?dist}
@@ -166,7 +168,12 @@ if [ \$1 -eq 0 ] && command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/sy
 fi
 EOF
 
-  rpmbuild --define "_topdir $RPM_TOP" --target "$RPM_ARCH" -bb "$RPM_TOP/SPECS/sysdeck.spec"
+  echo "==> Building .rpm package ($RPM_ARCH)..."
+  RPM_LOG="$WORK_DIR/rpmbuild.log"
+  if ! rpmbuild --quiet --define "_topdir $RPM_TOP" --target "$RPM_ARCH" -bb "$RPM_TOP/SPECS/sysdeck.spec" >"$RPM_LOG" 2>&1; then
+    cat "$RPM_LOG" >&2
+    exit 1
+  fi
   RPM_BUILT="$(find "$RPM_TOP/RPMS" -name '*.rpm' | head -n 1)"
   if [ -n "$RPM_BUILT" ]; then
     RPM_OUT="$DIST_DIR/sysdeck-${VERSION}-1.${RPM_ARCH}.rpm"
