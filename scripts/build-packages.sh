@@ -73,6 +73,8 @@ EOF
   cat > "$DEB_ROOT/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 set -e
+# Clean up any prior manual install.sh binary/unit that would shadow the packaged /usr/bin/sysdeck
+rm -f /usr/local/bin/sysdeck /etc/systemd/system/sysdeck.service
 if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
   systemctl daemon-reload || true
   systemctl enable sysdeck || true
@@ -154,6 +156,7 @@ mkdir -p %{buildroot}/usr/share/sysdeck/plugins
 %dir /usr/share/sysdeck/plugins
 
 %post
+rm -f /usr/local/bin/sysdeck /etc/systemd/system/sysdeck.service
 if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
   systemctl daemon-reload >/dev/null 2>&1 || true
   systemctl enable sysdeck >/dev/null 2>&1 || true
