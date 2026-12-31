@@ -6,7 +6,7 @@ DIST_DIR="$ROOT_DIR/dist"
 BIN_PATH="$ROOT_DIR/bin/sysdeck"
 
 VERSION="${SYSDECK_VERSION:-$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$ROOT_DIR/frontend/package.json" | head -n 1)}"
-VERSION="${VERSION:-0.5.0}"
+VERSION="${VERSION:-0.6.1}"
 GO_ARCH="$(go env GOARCH 2>/dev/null || uname -m)"
 
 case "$GO_ARCH" in

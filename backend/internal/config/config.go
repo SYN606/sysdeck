@@ -15,7 +15,7 @@ import (
 )
 
 // Version is the semantic version of SysDeck (overridden at build time via -ldflags).
-var Version = "0.5.0"
+var Version = "0.6.1"
 
 // DefaultConfigPath is the system-wide TOML configuration file path.
 const DefaultConfigPath = "/etc/sysdeck/config.toml"

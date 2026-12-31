@@ -16,6 +16,8 @@ export default function TerminalPage() {
     const parsed = saved ? parseInt(saved, 10) : 14;
     return Number.isFinite(parsed) && parsed >= 10 && parsed <= 28 ? parsed : 14;
   });
+  const [connected, setConnected] = useState(false);
+  const [reconnectSeq, setReconnectSeq] = useState(0);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
@@ -43,14 +45,36 @@ export default function TerminalPage() {
       "#f97316";
     const term = new Terminal({
       cursorBlink: true,
+      cursorStyle: "bar",
+      cursorWidth: 2,
       fontSize,
+      lineHeight: 1.32,
+      letterSpacing: 0,
+      scrollback: 5000,
+      smoothScrollDuration: 100,
       fontFamily:
         '"FiraCode Nerd Font Mono", "FiraCode Nerd Font", "Fira Code", monospace',
       theme: {
-        background: "#07070a",
+        background: "#070709",
         foreground: "#f4f4f5",
         cursor: brandCursor,
         selectionBackground: "rgba(255, 255, 255, 0.22)",
+        black: "#18181b",
+        red: "#f87171",
+        green: "#4ade80",
+        yellow: "#facc15",
+        blue: "#60a5fa",
+        magenta: "#c084fc",
+        cyan: "#22d3ee",
+        white: "#e4e4e7",
+        brightBlack: "#52525b",
+        brightRed: "#fca5a5",
+        brightGreen: "#86efac",
+        brightYellow: "#fde047",
+        brightBlue: "#93c5fd",
+        brightMagenta: "#d8b4fe",
+        brightCyan: "#67e8f9",
+        brightWhite: "#ffffff",
       },
     });
     const fit = new FitAddon();
@@ -67,7 +91,14 @@ export default function TerminalPage() {
     wsRef.current = ws;
 
     ws.onopen = () => {
+      setConnected(true);
       ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
+    };
+    ws.onclose = () => {
+      setConnected(false);
+    };
+    ws.onerror = () => {
+      setConnected(false);
     };
     ws.onmessage = (ev) => {
       if (typeof ev.data === "string") {
@@ -80,23 +111,26 @@ export default function TerminalPage() {
       if (ws.readyState === WebSocket.OPEN) ws.send(data);
     });
 
-    const onResize = () => {
+    const sendResize = () => {
       fit.fit();
       if (ws.readyState === WebSocket.OPEN) {
         ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
       }
     };
-    window.addEventListener("resize", onResize);
+    window.addEventListener("resize", sendResize);
+    const observer = new ResizeObserver(() => sendResize());
+    observer.observe(containerRef.current);
 
     return () => {
-      window.removeEventListener("resize", onResize);
+      observer.disconnect();
+      window.removeEventListener("resize", sendResize);
       ws.close();
       term.dispose();
       termRef.current = null;
       fitRef.current = null;
       wsRef.current = null;
     };
-  }, []);
+  }, [reconnectSeq]);
 
   const adjustFont = (delta: number) =>
     setFontSize((prev) => Math.min(28, Math.max(10, prev + delta)));
@@ -144,8 +178,29 @@ export default function TerminalPage() {
         setMenu({ x: e.clientX, y: e.clientY });
       }}
     >
-      <div className="flex items-center justify-between border-b border-white/10 bg-white/[0.03] px-4 py-2.5">
-        <h1 className="text-sm font-semibold text-white">Web Terminal</h1>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-white/[0.03] px-4 py-2.5">
+        <div className="flex items-center gap-2.5">
+          <h1 className="text-sm font-semibold text-white">Web Terminal</h1>
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+              connected
+                ? "border-emerald-400/35 bg-emerald-500/15 text-emerald-300"
+                : "border-red-400/35 bg-red-500/15 text-red-300"
+            }`}
+          >
+            <span className={`h-1.5 w-1.5 rounded-full ${connected ? "bg-emerald-400" : "bg-red-400"}`} />
+            {connected ? "Connected" : "Disconnected"}
+          </span>
+          {!connected && (
+            <button
+              type="button"
+              onClick={() => setReconnectSeq((s) => s + 1)}
+              className="rounded-lg border border-brand/45 bg-brand/20 px-2.5 py-0.5 text-[11px] font-semibold text-brand hover:bg-brand/30"
+            >
+              Reconnect
+            </button>
+          )}
+        </div>
         <div className="flex items-center gap-1.5 text-xs">
           <span className="mr-1 text-zinc-400">Font Size</span>
           <button

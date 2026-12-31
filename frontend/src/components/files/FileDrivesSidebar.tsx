@@ -71,7 +71,8 @@ export default function FileDrivesSidebar({
 }: FileDrivesSidebarProps) {
   const [placesOpen, setPlacesOpen] = useState(() => getCookie("sysdeck_fm_sec_places") !== "false");
   const [disksOpen, setDisksOpen] = useState(() => getCookie("sysdeck_fm_sec_disks") !== "false");
-  const [virtualOpen, setVirtualOpen] = useState(() => getCookie("sysdeck_fm_sec_virtual") !== "false");
+  const [systemDisksOpen, setSystemDisksOpen] = useState(() => getCookie("sysdeck_fm_sec_sysdisks") === "true");
+  const [virtualOpen, setVirtualOpen] = useState(() => getCookie("sysdeck_fm_sec_virtual") === "true");
 
   const [customPlaces, setCustomPlaces] = useState<CustomPlace[]>(readCustomPlaces);
   const [addingPlace, setAddingPlace] = useState(false);
@@ -84,6 +85,10 @@ export default function FileDrivesSidebar({
   useEffect(() => {
     setCookie("sysdeck_fm_sec_disks", String(disksOpen), 7);
   }, [disksOpen]);
+
+  useEffect(() => {
+    setCookie("sysdeck_fm_sec_sysdisks", String(systemDisksOpen), 7);
+  }, [systemDisksOpen]);
 
   useEffect(() => {
     setCookie("sysdeck_fm_sec_virtual", String(virtualOpen), 7);
@@ -104,7 +109,20 @@ export default function FileDrivesSidebar({
     setCustomPlaces((prev) => prev.filter((p) => p.path !== targetPath));
   };
 
+  const isMainPartition = (d: StorageDevice) => {
+    if (!d.mounted || !d.mount_point) return false;
+    const fs = (d.fstype || "").toLowerCase();
+    if (fs === "swap" || fs === "lvm2_member") return false;
+    const mp = d.mount_point;
+    if (mp === "/boot" || mp.startsWith("/boot/") || mp === "/efi" || mp.startsWith("/efi/")) {
+      return false;
+    }
+    return true;
+  };
+
   const physicalDevices = devices.filter((d) => !d.virtual);
+  const mainPartitions = physicalDevices.filter(isMainPartition);
+  const systemDevices = physicalDevices.filter((d) => !isMainPartition(d));
   const virtualDevices = devices.filter((d) => d.virtual);
 
   // Highlight the deepest matching mount point for the current path.
@@ -319,7 +337,7 @@ export default function FileDrivesSidebar({
         )}
       </div>
 
-      {/* Physical Disks & Partitions Section */}
+      {/* Main Partitions Section */}
       <div className="mb-3">
         <button
           type="button"
@@ -328,23 +346,46 @@ export default function FileDrivesSidebar({
         >
           <span className="flex items-center gap-1">
             {disksOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
-            <span>Disks &amp; Partitions</span>
+            <span>Main Partitions</span>
           </span>
-          <span>{physicalDevices.length}</span>
+          <span>{mainPartitions.length}</span>
         </button>
 
         {disksOpen && (
           loading && devices.length === 0 ? (
             <div className="px-2 py-2 text-zinc-500">Scanning storage...</div>
-          ) : physicalDevices.length === 0 ? (
-            <div className="px-2 py-2 text-zinc-500">No disks detected</div>
+          ) : mainPartitions.length === 0 ? (
+            <div className="px-2 py-2 text-zinc-500">No main partitions mounted</div>
           ) : (
             <div className="space-y-1.5">
-              {physicalDevices.map((dev, idx) => renderDeviceCard(dev, idx))}
+              {mainPartitions.map((dev, idx) => renderDeviceCard(dev, idx))}
             </div>
           )
         )}
       </div>
+
+      {/* System / Boot / Unmounted Disks (collapsed by default) */}
+      {systemDevices.length > 0 && (
+        <div className="mb-3">
+          <button
+            type="button"
+            onClick={() => setSystemDisksOpen((v) => !v)}
+            className="mb-1.5 flex w-full items-center justify-between px-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-500 hover:text-zinc-300"
+          >
+            <span className="flex items-center gap-1">
+              {systemDisksOpen ? <ChevronDown className="h-3 w-3" /> : <ChevronRight className="h-3 w-3" />}
+              <span>System &amp; Raw Disks</span>
+            </span>
+            <span>{systemDevices.length}</span>
+          </button>
+
+          {systemDisksOpen && (
+            <div className="space-y-1.5">
+              {systemDevices.map((dev, idx) => renderDeviceCard(dev, idx))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Virtual Disks Section (shown only when present) */}
       {virtualDevices.length > 0 && (

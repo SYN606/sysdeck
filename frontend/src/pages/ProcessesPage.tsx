@@ -13,6 +13,8 @@ import {
 } from "lucide-react";
 import AreaSparkline from "../components/AreaSparkline";
 import ConfirmModal from "../components/ConfirmModal";
+import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
+import { isEditableTarget } from "../utils/contextMenu";
 import { formatBytes } from "../utils/format";
 import type { UserIdentity } from "../types";
 
@@ -115,6 +117,7 @@ export default function ProcessesPage({ currentUser }: { currentUser: UserIdenti
   const [error, setError] = useState("");
   const [confirmKill, setConfirmKill] = useState<{ pid: number; name: string; sig: "TERM" | "KILL" } | null>(null);
   const [signaling, setSignaling] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 
   const poll = useCallback(async (signal?: AbortSignal) => {
     try {
@@ -219,8 +222,28 @@ export default function ProcessesPage({ currentUser }: { currentUser: UserIdenti
 
   const memPct = snap && snap.mem_total_kb > 0 ? (snap.mem_used_kb / snap.mem_total_kb) * 100 : 0;
 
+  const menuItems: ContextMenuItem[] = [
+    { label: "Refresh Processes", icon: RefreshCw, onClick: () => poll() },
+    {
+      label: paused ? "Resume Live Polling" : "Pause Live Polling",
+      icon: paused ? Play : Pause,
+      onClick: () => setPaused((p) => !p),
+    },
+    ...(filter
+      ? [{ label: "Clear Filter", icon: X, onClick: () => setFilter(""), dividerBefore: true }]
+      : []),
+  ];
+
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4">
+    <div
+      className="flex h-full min-h-0 flex-col gap-4"
+      onContextMenu={(e) => {
+        if (isEditableTarget(e.target)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setMenu({ x: e.clientX, y: e.clientY });
+      }}
+    >
       {error && (
         <div className="rounded-xl border border-red-400/30 bg-red-500/15 px-4 py-2.5 text-sm text-red-200">
           {error}
@@ -439,6 +462,15 @@ export default function ProcessesPage({ currentUser }: { currentUser: UserIdenti
           loading={signaling}
           onConfirm={sendSignal}
           onClose={() => setConfirmKill(null)}
+        />
+      )}
+
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={menuItems}
+          onClose={() => setMenu(null)}
         />
       )}
     </div>

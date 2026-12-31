@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { CalendarClock, Clock, Play, Plus, RefreshCw, Trash2 } from "lucide-react";
 import ConfirmModal from "../components/ConfirmModal";
+import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
 import Modal from "../components/Modal";
 import ToggleSwitch from "../components/ToggleSwitch";
+import { isEditableTarget } from "../utils/contextMenu";
 import type { UserIdentity } from "../types";
 
 interface TimerItem {
@@ -43,6 +45,7 @@ export default function TasksPage({ currentUser }: { currentUser: UserIdentity }
   const [command, setCommand] = useState("");
   const [savingCron, setSavingCron] = useState(false);
   const [confirmDeleteCron, setConfirmDeleteCron] = useState<CronJob | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 
   const loadTasks = useCallback(async () => {
     setLoading(true);
@@ -134,8 +137,23 @@ export default function TasksPage({ currentUser }: { currentUser: UserIdentity }
     }
   };
 
+  const menuItems: ContextMenuItem[] = [
+    { label: "Refresh Tasks", icon: RefreshCw, onClick: loadTasks },
+    { label: "Systemd Timers", icon: CalendarClock, onClick: () => setTab("timers"), dividerBefore: true },
+    { label: "Cron Jobs", icon: Clock, onClick: () => setTab("cron") },
+    { label: "Add Cron Job", icon: Plus, onClick: () => setShowAddCron(true), dividerBefore: true },
+  ];
+
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4">
+    <div
+      className="flex h-full min-h-0 flex-col gap-4"
+      onContextMenu={(e) => {
+        if (isEditableTarget(e.target)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setMenu({ x: e.clientX, y: e.clientY });
+      }}
+    >
       {error && (
         <div className="rounded-xl border border-red-400/30 bg-red-500/15 px-4 py-2.5 text-sm text-red-200">
           {error}
@@ -367,6 +385,15 @@ export default function TasksPage({ currentUser }: { currentUser: UserIdentity }
           loading={savingCron}
           onConfirm={executeDeleteCron}
           onClose={() => setConfirmDeleteCron(null)}
+        />
+      )}
+
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={menuItems}
+          onClose={() => setMenu(null)}
         />
       )}
     </div>

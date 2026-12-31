@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { KeyRound, Plus, RefreshCw, Shield, Trash2, Users } from "lucide-react";
 import ConfirmModal from "../components/ConfirmModal";
+import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
 import Modal from "../components/Modal";
 import ToggleSwitch from "../components/ToggleSwitch";
+import { isEditableTarget } from "../utils/contextMenu";
 import type { UserIdentity } from "../types";
 
 interface SessionEntry {
@@ -40,6 +42,7 @@ export default function AccessPage({ currentUser }: { currentUser: UserIdentity 
   const [savingKey, setSavingKey] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState<AuthKey | null>(null);
   const [savingSshd, setSavingSshd] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 
   const loadStatus = useCallback(async () => {
     setLoading(true);
@@ -145,8 +148,21 @@ export default function AccessPage({ currentUser }: { currentUser: UserIdentity 
     }
   };
 
+  const menuItems: ContextMenuItem[] = [
+    { label: "Refresh SSH & Sessions", icon: RefreshCw, onClick: loadStatus },
+    { label: "Add SSH Public Key", icon: Plus, onClick: () => setShowAddKey(true), dividerBefore: true },
+  ];
+
   return (
-    <div className="space-y-4">
+    <div
+      className="space-y-4"
+      onContextMenu={(e) => {
+        if (isEditableTarget(e.target)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setMenu({ x: e.clientX, y: e.clientY });
+      }}
+    >
       {error && (
         <div className="rounded-xl border border-red-400/30 bg-red-500/15 px-4 py-2.5 text-sm text-red-200">
           {error}
@@ -394,6 +410,15 @@ export default function AccessPage({ currentUser }: { currentUser: UserIdentity 
           loading={savingKey}
           onConfirm={executeRemoveKey}
           onClose={() => setConfirmRemove(null)}
+        />
+      )}
+
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          items={menuItems}
+          onClose={() => setMenu(null)}
         />
       )}
     </div>

@@ -1,6 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import Hls from "hls.js";
-import { ChevronLeft, ChevronRight, Cpu, Download, Film, Music } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Cpu,
+  Download,
+  Film,
+  Maximize2,
+  Music,
+  PictureInPicture2,
+  Repeat,
+  RotateCcw,
+  RotateCw,
+} from "lucide-react";
 import Modal from "../Modal";
 import { formatBytes } from "../../utils/format";
 import { needsTranscodeByDefault, type MediaKind } from "../../utils/media";
@@ -47,6 +59,7 @@ export default function MediaPlayerModal({
   const [caps, setCaps] = useState<MediaCapabilities | null>(null);
   const [mode, setMode] = useState<QualityMode>(resolveInitialMode);
   const [speed, setSpeed] = useState(1);
+  const [loop, setLoop] = useState(false);
   const [startingHLS, setStartingHLS] = useState(false);
   const [playbackError, setPlaybackError] = useState("");
   const mediaRef = useRef<HTMLVideoElement | HTMLAudioElement | null>(null);
@@ -54,17 +67,19 @@ export default function MediaPlayerModal({
   const sessionIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    fetch("/api/files/media/capabilities")
+    const controller = new AbortController();
+    fetch("/api/files/media/capabilities", { signal: controller.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((d: MediaCapabilities | null) => {
         if (d) {
           setCaps(d);
-          if (!d.ffmpeg && mode !== "direct") {
-            setMode("direct");
+          if (!d.ffmpeg) {
+            setMode((prev) => (prev !== "direct" ? "direct" : prev));
           }
         }
       })
       .catch(() => {});
+    return () => controller.abort();
   }, []);
 
   useEffect(() => {
@@ -172,12 +187,13 @@ export default function MediaPlayerModal({
     };
   }, [entry.path, mode, caps?.ffmpeg]);
 
-  // Keep playback rate synced without restarting stream
+  // Keep playback rate and loop synced without restarting stream
   useEffect(() => {
     if (mediaRef.current) {
       mediaRef.current.playbackRate = speed;
+      mediaRef.current.loop = loop;
     }
-  }, [speed]);
+  }, [speed, loop]);
 
   // Audio Web Audio API frequency spectrum visualizer
   useEffect(() => {
@@ -266,9 +282,22 @@ export default function MediaPlayerModal({
         el.currentTime = Math.max(0, el.currentTime - 5);
       } else if (e.key.toLowerCase() === "m") {
         el.muted = !el.muted;
+      } else if (e.key.toLowerCase() === "j") {
+        e.preventDefault();
+        el.currentTime = Math.max(0, el.currentTime - 10);
+      } else if (e.key.toLowerCase() === "l") {
+        e.preventDefault();
+        el.currentTime = Math.min(el.duration || el.currentTime + 10, el.currentTime + 10);
       } else if (e.key.toLowerCase() === "f" && kind === "video") {
         if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
         else el.requestFullscreen?.().catch(() => {});
+      } else if (e.key.toLowerCase() === "p" && kind === "video") {
+        const videoEl = el as HTMLVideoElement;
+        if (document.pictureInPictureElement) {
+          document.exitPictureInPicture?.().catch(() => {});
+        } else {
+          videoEl.requestPictureInPicture?.().catch(() => {});
+        }
       }
     };
     window.addEventListener("keydown", onKey);
@@ -400,6 +429,76 @@ export default function MediaPlayerModal({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => {
+                  const el = mediaRef.current;
+                  if (el) el.currentTime = Math.max(0, el.currentTime - 10);
+                }}
+                title="Rewind 10s (J)"
+                className="rounded-xl border border-white/15 bg-white/[0.05] p-1.5 text-zinc-300 hover:bg-white/10 hover:text-white"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const el = mediaRef.current;
+                  if (el) el.currentTime = Math.min(el.duration || el.currentTime + 10, el.currentTime + 10);
+                }}
+                title="Forward 10s (L)"
+                className="rounded-xl border border-white/15 bg-white/[0.05] p-1.5 text-zinc-300 hover:bg-white/10 hover:text-white"
+              >
+                <RotateCw className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setLoop((v) => !v)}
+                title="Toggle Loop"
+                className={`rounded-xl border p-1.5 transition ${
+                  loop
+                    ? "border-brand/50 bg-brand/20 text-brand"
+                    : "border-white/15 bg-white/[0.05] text-zinc-300 hover:bg-white/10 hover:text-white"
+                }`}
+              >
+                <Repeat className="h-3.5 w-3.5" />
+              </button>
+              {kind === "video" && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const videoEl = mediaRef.current as HTMLVideoElement | null;
+                      if (!videoEl) return;
+                      if (document.pictureInPictureElement) {
+                        document.exitPictureInPicture?.().catch(() => {});
+                      } else {
+                        videoEl.requestPictureInPicture?.().catch(() => {});
+                      }
+                    }}
+                    title="Picture-in-Picture (P)"
+                    className="rounded-xl border border-white/15 bg-white/[0.05] p-1.5 text-zinc-300 hover:bg-white/10 hover:text-white"
+                  >
+                    <PictureInPicture2 className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const el = mediaRef.current;
+                      if (!el) return;
+                      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+                      else el.requestFullscreen?.().catch(() => {});
+                    }}
+                    title="Fullscreen (F)"
+                    className="rounded-xl border border-white/15 bg-white/[0.05] p-1.5 text-zinc-300 hover:bg-white/10 hover:text-white"
+                  >
+                    <Maximize2 className="h-3.5 w-3.5" />
+                  </button>
+                </>
+              )}
+            </div>
+
             {caps?.ffmpeg && (
               <div className="flex overflow-hidden rounded-xl border border-white/15 text-[11px]">
                 {(kind === "video"

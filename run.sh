@@ -214,7 +214,7 @@ if [ "$NEED_BACKEND_BUILD" -eq 1 ]; then
   log "Building Go backend..."
   mkdir -p "$ROOT_DIR/bin"
   APP_VERSION="${SYSDECK_VERSION:-$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$FRONTEND_DIR/package.json" | head -n 1)}"
-  APP_VERSION="${APP_VERSION:-0.5.0}"
+  APP_VERSION="${APP_VERSION:-0.6.1}"
   CGO_ENABLED=1 go build -ldflags="-s -w -X github.com/user/sysdeck/internal/config.Version=$APP_VERSION" -o "$BIN_PATH" ./cmd/server
   ok "Built $BIN_PATH (v$APP_VERSION)"
 else

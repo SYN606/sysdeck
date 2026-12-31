@@ -679,6 +679,7 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
         const target = e.target as HTMLElement;
         if (target.tagName !== "TEXTAREA" && !target.closest(".cm-editor")) {
           e.preventDefault();
+          e.stopPropagation();
           setMenuState({ x: e.clientX, y: e.clientY, entry: null });
         }
       }}
