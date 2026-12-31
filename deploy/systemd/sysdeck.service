@@ -5,7 +5,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/local/bin/sysdeck --listen :9090 --tls-self-signed
+ExecStart=/usr/local/bin/sysdeck
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=false

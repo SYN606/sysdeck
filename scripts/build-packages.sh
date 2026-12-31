@@ -33,14 +33,32 @@ if command -v dpkg-deb >/dev/null 2>&1; then
     "$DEB_ROOT/DEBIAN" \
     "$DEB_ROOT/usr/bin" \
     "$DEB_ROOT/etc/pam.d" \
+    "$DEB_ROOT/etc/sysdeck" \
     "$DEB_ROOT/lib/systemd/system" \
     "$DEB_ROOT/usr/share/sysdeck/plugins"
 
   install -m755 "$BIN_PATH" "$DEB_ROOT/usr/bin/sysdeck"
   install -m644 "$ROOT_DIR/deploy/pam/sysdeck" "$DEB_ROOT/etc/pam.d/sysdeck"
+  cat > "$DEB_ROOT/etc/sysdeck/config.toml" <<'EOF'
+# SysDeck Configuration
+listen = "127.0.0.1:9090"
+port = 9090
+lan = false
+pam_service = "sysdeck"
+tls_self_signed = true
+tls_cert = ""
+tls_key = ""
+cookie_secure = true
+EOF
+  chmod 644 "$DEB_ROOT/etc/sysdeck/config.toml"
   sed 's|/usr/local/bin/sysdeck|/usr/bin/sysdeck|g' \
     "$ROOT_DIR/deploy/systemd/sysdeck.service" > "$DEB_ROOT/lib/systemd/system/sysdeck.service"
   chmod 644 "$DEB_ROOT/lib/systemd/system/sysdeck.service"
+
+  cat > "$DEB_ROOT/DEBIAN/conffiles" <<'EOF'
+/etc/pam.d/sysdeck
+/etc/sysdeck/config.toml
+EOF
 
   cat > "$DEB_ROOT/DEBIAN/control" <<EOF
 Package: sysdeck
@@ -97,6 +115,17 @@ auth       include      system-auth
 account    include      system-auth
 session    include      system-auth
 EOF
+  cat > "$RPM_TOP/SOURCES/config.toml" <<'EOF'
+# SysDeck Configuration
+listen = "127.0.0.1:9090"
+port = 9090
+lan = false
+pam_service = "sysdeck"
+tls_self_signed = true
+tls_cert = ""
+tls_key = ""
+cookie_secure = true
+EOF
 
   cat > "$RPM_TOP/SPECS/sysdeck.spec" <<EOF
 Name:           sysdeck
@@ -113,12 +142,14 @@ Cockpit-inspired Linux system administration dashboard built with Go and React.
 %install
 install -Dm755 %{_sourcedir}/sysdeck %{buildroot}/usr/bin/sysdeck
 install -Dm644 %{_sourcedir}/sysdeck.pam %{buildroot}/etc/pam.d/sysdeck
+install -Dm644 %{_sourcedir}/config.toml %{buildroot}/etc/sysdeck/config.toml
 install -Dm644 %{_sourcedir}/sysdeck.service %{buildroot}/usr/lib/systemd/system/sysdeck.service
 mkdir -p %{buildroot}/usr/share/sysdeck/plugins
 
 %files
 /usr/bin/sysdeck
 %config(noreplace) /etc/pam.d/sysdeck
+%config(noreplace) /etc/sysdeck/config.toml
 /usr/lib/systemd/system/sysdeck.service
 %dir /usr/share/sysdeck/plugins
 

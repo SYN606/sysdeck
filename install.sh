@@ -149,12 +149,27 @@ esac
 
 echo "==> Installing systemd unit to $UNIT_DST..."
 install -Dm644 "$ROOT_DIR/deploy/systemd/sysdeck.service" "$UNIT_DST"
-mkdir -p "$PLUGINS_DIR"
+mkdir -p "$PLUGINS_DIR" /etc/sysdeck
+
+if [ ! -f /etc/sysdeck/config.toml ]; then
+  cat > /etc/sysdeck/config.toml <<'EOF'
+# SysDeck Configuration
+listen = "127.0.0.1:9090"
+port = 9090
+lan = false
+pam_service = "sysdeck"
+tls_self_signed = true
+tls_cert = ""
+tls_key = ""
+cookie_secure = true
+EOF
+  chmod 644 /etc/sysdeck/config.toml
+fi
 
 if [ "$ENABLE_SERVICE" -eq 1 ] && command -v systemctl >/dev/null 2>&1; then
   systemctl daemon-reload
   systemctl enable --now sysdeck
-  echo "✓ SysDeck installed and running on https://<local-ip>:9090 (systemctl status sysdeck)"
+  echo "✓ SysDeck installed and running on https://127.0.0.1:9090 (systemctl status sysdeck)"
 else
   echo "✓ SysDeck installed to $BIN_DST"
 fi
