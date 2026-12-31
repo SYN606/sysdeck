@@ -157,6 +157,7 @@ type Config struct {
 // PrintUsage prints the SysDeck CLI help message.
 func PrintUsage() {
 	fmt.Printf(`SysDeck v%s - Linux Administration Web Console
+Built by syn · https://syn606.wtf
 
 Usage:
   sysdeck [flags]                   Start SysDeck server in the foreground

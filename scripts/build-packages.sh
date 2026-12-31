@@ -15,10 +15,8 @@ case "$GO_ARCH" in
   *) echo "Unsupported architecture: $GO_ARCH" >&2; exit 1 ;;
 esac
 
-if [ ! -x "$BIN_PATH" ]; then
-  echo "==> Building SysDeck first..."
-  SYSDECK_VERSION="$VERSION" bash "$ROOT_DIR/run.sh" --build-only
-fi
+echo "==> Ensuring SysDeck binary is up to date..."
+SYSDECK_VERSION="$VERSION" bash "$ROOT_DIR/run.sh" --build-only
 
 mkdir -p "$DIST_DIR"
 WORK_DIR="$(mktemp -d)"
