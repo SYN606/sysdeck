@@ -28,6 +28,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import AlertBanner from "./AlertBanner";
 import CommandPalette from "./CommandPalette";
 import ContextMenu, { type ContextMenuItem } from "./ContextMenu";
 import Modal from "./Modal";
@@ -108,7 +109,11 @@ export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest?.(".xterm")) {
+          return;
+        }
         e.preventDefault();
         setPaletteOpen((v) => !v);
       }
@@ -369,11 +374,12 @@ export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
             {user.is_admin ? (
               <button
                 onClick={handleDropAdmin}
-                title="Click to return to limited user access"
-                className="liquid-btn-primary flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-semibold"
+                title="Lock admin access (drop sudo)"
+                className="liquid-btn-primary flex items-center gap-1.5 whitespace-nowrap rounded-xl px-3 py-1.5 text-xs font-semibold sm:px-3.5"
               >
-                <ShieldCheck className="h-4 w-4" />
-                Admin (sudo) · Drop
+                <ShieldCheck className="h-4 w-4 shrink-0" />
+                <span className="sm:hidden">Admin</span>
+                <span className="hidden sm:inline">Admin Mode · Lock</span>
               </button>
             ) : (
               <button
@@ -381,10 +387,12 @@ export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
                   setSudoError("");
                   setShowSudoModal(true);
                 }}
-                className="flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.06] px-3.5 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-white/15 hover:text-white"
+                title="Unlock administrator privileges (sudo)"
+                className="flex items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/15 bg-white/[0.06] px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-white/15 hover:text-white sm:px-3.5"
               >
-                <Shield className="h-4 w-4 text-zinc-400" />
-                Limited Access · Upgrade to sudo
+                <Shield className="h-4 w-4 shrink-0 text-zinc-400" />
+                <span className="sm:hidden">Unlock</span>
+                <span className="hidden sm:inline">Standard Mode · Unlock Admin</span>
               </button>
             )}
           </div>
@@ -449,11 +457,7 @@ export default function Layout({ user, onUserUpdate, onLogout }: LayoutProps) {
               Unlocks creating/deleting users &amp; groups, editing protected files, and changing system permissions.
             </div>
 
-            {sudoError && (
-              <div className="rounded-xl border border-red-400/30 bg-red-500/15 px-3.5 py-2.5 text-xs text-red-200">
-                {sudoError}
-              </div>
-            )}
+            {sudoError && <AlertBanner message={sudoError} onDismiss={() => setSudoError("")} />}
 
             <div>
               <label className="mb-1.5 block text-xs font-medium text-zinc-300">

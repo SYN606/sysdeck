@@ -19,6 +19,7 @@ import {
   ShieldCheck,
   Terminal,
 } from "lucide-react";
+import AlertBanner from "../components/AlertBanner";
 import AreaSparkline from "../components/AreaSparkline";
 import ConfirmModal from "../components/ConfirmModal";
 import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
@@ -222,11 +223,7 @@ export default function OverviewPage({ currentUser }: OverviewPageProps) {
         setMenu({ x: e.clientX, y: e.clientY });
       }}
     >
-      {error && (
-        <div className="shrink-0 rounded-xl border border-red-400/30 bg-red-500/15 px-4 py-2 text-xs text-red-200">
-          {error}
-        </div>
-      )}
+      {error && <AlertBanner message={error} onDismiss={() => setError("")} className="shrink-0" />}
 
       {/* Top Host Header Bar (Cockpit-inspired + Liquid Glass) */}
       <section className="liquid-glass relative flex shrink-0 flex-wrap items-center justify-between gap-4 overflow-hidden rounded-2xl px-6 py-4">

@@ -51,6 +51,10 @@ func SameOriginMiddleware(next http.Handler) http.Handler {
 			r.Method == http.MethodPut ||
 			r.Method == http.MethodPatch ||
 			r.Method == http.MethodDelete {
+			if strings.EqualFold(r.Header.Get("Sec-Fetch-Site"), "cross-site") {
+				http.Error(w, "cross-site request blocked", http.StatusForbidden)
+				return
+			}
 			origin := r.Header.Get("Origin")
 			if origin != "" {
 				u, err := url.Parse(origin)

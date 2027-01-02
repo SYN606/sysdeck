@@ -16,6 +16,10 @@ import (
 
 var validNameRe = regexp.MustCompile(`^[a-z_][a-z0-9_-]{0,31}$`)
 
+func isSafePassword(pw string) bool {
+	return !strings.ContainsAny(pw, "\r\n\x00")
+}
+
 // SystemUser represents an entry from /etc/passwd.
 type SystemUser struct {
 	Username string   `json:"username"`
@@ -74,6 +78,10 @@ func HandleCreateUser(w http.ResponseWriter, r *http.Request) {
 	username := strings.TrimSpace(req.Username)
 	if !validNameRe.MatchString(username) {
 		http.Error(w, "invalid Linux username (lowercase letters, digits, _, -)", http.StatusBadRequest)
+		return
+	}
+	if !isSafePassword(req.Password) {
+		http.Error(w, "password contains invalid control characters", http.StatusBadRequest)
 		return
 	}
 
@@ -146,6 +154,10 @@ func HandleUpdateUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if username == "root" {
 		http.Error(w, "modifying the root account from the web console is disabled for safety", http.StatusForbidden)
+		return
+	}
+	if !isSafePassword(req.Password) {
+		http.Error(w, "password contains invalid control characters", http.StatusBadRequest)
 		return
 	}
 

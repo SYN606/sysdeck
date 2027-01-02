@@ -11,16 +11,17 @@ import {
   Plus,
   RefreshCw,
   RotateCw,
-  Search,
   Square,
   Trash2,
-  X,
 } from "lucide-react";
+import AlertBanner from "../components/AlertBanner";
 import ConfirmModal from "../components/ConfirmModal";
 import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
+import SearchInput from "../components/SearchInput";
 import ServiceDetailPanel from "../components/services/ServiceDetailPanel";
 import type { ServiceDetails, ServiceItem } from "../components/services/types";
 import ToggleSwitch from "../components/ToggleSwitch";
+import ToolbarRefreshButton from "../components/ToolbarRefreshButton";
 import { isEditableTarget } from "../utils/contextMenu";
 import { getCookie, setCookie } from "../utils/cookies";
 import type { UserIdentity } from "../types";
@@ -448,35 +449,19 @@ export default function ServicesPage({ currentUser }: ServicesPageProps) {
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-2.5 left-2.5 z-10 h-4 w-4 text-zinc-500" />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filter services..."
-              className="w-48 rounded-lg border border-white/10 bg-black/40 py-1.5 pr-8 pl-8 text-sm text-white placeholder-zinc-500 outline-none focus:border-brand/70"
-            />
-            {search && (
-              <button
-                type="button"
-                onClick={() => setSearch("")}
-                title="Clear filter"
-                aria-label="Clear filter"
-                className="absolute top-2 right-2 z-10 rounded p-0.5 text-zinc-400 hover:bg-white/10 hover:text-white"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
+          <SearchInput
+            value={search}
+            onChange={setSearch}
+            placeholder="Search services..."
+            className="w-40 sm:w-48"
+          />
 
-          <button
-            type="button"
+          <ToolbarRefreshButton
             onClick={loadServices}
+            loading={loading}
+            label=""
             title="Refresh services"
-            className="rounded-lg border border-white/10 bg-white/[0.04] p-2 text-zinc-200 transition hover:bg-white/10"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-          </button>
+          />
 
           {currentUser.is_admin && (
             <button
@@ -493,14 +478,16 @@ export default function ServicesPage({ currentUser }: ServicesPageProps) {
 
       {!currentUser.is_admin && (
         <div className="border-b border-white/10 bg-white/[0.02] px-4 py-2 text-xs text-zinc-400">
-          Read-only view. Click <strong className="text-zinc-200">Limited Access · Upgrade to sudo</strong> in the top bar to start, stop, restart, or change autostart.
+          Read-only view. Click <strong className="text-zinc-200">Standard Mode · Unlock Admin</strong> in the top bar to start, stop, restart, or change autostart.
         </div>
       )}
 
       {error && (
-        <div className="border-b border-red-400/25 bg-red-500/10 px-4 py-2 text-sm text-red-300">
-          {error}
-        </div>
+        <AlertBanner
+          message={error}
+          onDismiss={() => setError("")}
+          className="mx-3 mt-2"
+        />
       )}
 
       {/* Main Split: Service List + Interactive Details/Logs Panel */}

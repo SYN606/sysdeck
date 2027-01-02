@@ -15,6 +15,7 @@ import {
   Trash2,
   Wifi,
 } from "lucide-react";
+import AlertBanner from "../components/AlertBanner";
 import AreaSparkline from "../components/AreaSparkline";
 import CommandBox from "../components/CommandBox";
 import ConfirmModal from "../components/ConfirmModal";
@@ -503,11 +504,7 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
         </div>
       </div>
 
-      {error && (
-        <div className="rounded-xl border border-red-400/30 bg-red-500/15 px-4 py-2.5 text-xs text-red-200">
-          {error}
-        </div>
-      )}
+      {error && <AlertBanner message={error} onDismiss={() => setError("")} />}
 
       {status?.is_ubuntu && status?.netplan_needs_nm && (
         <div className="liquid-card flex flex-wrap items-center justify-between gap-3 rounded-2xl border-brand/30 bg-brand/10 px-5 py-3.5 text-xs">
@@ -527,7 +524,7 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
             </button>
           ) : (
             <span className="text-zinc-300">
-              Upgrade to sudo in the top bar to fix automatically.
+              Unlock Admin in the top bar to fix automatically.
             </span>
           )}
         </div>
@@ -732,11 +729,7 @@ export default function NetworkPage({ currentUser }: NetworkPageProps) {
           maxWidthClass="max-w-md"
         >
           <form onSubmit={handleSaveConnection} className="space-y-4 text-sm">
-            {connError && (
-              <div className="rounded-xl border border-red-400/30 bg-red-500/15 px-3.5 py-2.5 text-xs text-red-200">
-                {connError}
-              </div>
-            )}
+            {connError && <AlertBanner message={connError} onDismiss={() => setConnError("")} />}
 
             <div>
               <label className="mb-1.5 block text-xs font-medium text-zinc-300">

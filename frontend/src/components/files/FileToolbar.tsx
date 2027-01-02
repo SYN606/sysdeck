@@ -10,10 +10,9 @@ import {
   List,
   Pencil,
   RefreshCw,
-  Search,
   Upload,
-  X,
 } from "lucide-react";
+import SearchInput from "../SearchInput";
 
 interface FileToolbarProps {
   path: string;
@@ -167,26 +166,12 @@ export default function FileToolbar({
       </div>
 
       <div className="flex items-center gap-2">
-        <div className="relative">
-          <Search className="pointer-events-none absolute top-2.5 left-2.5 z-10 h-4 w-4 text-zinc-500" />
-          <input
-            value={search}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Filter..."
-            className="w-44 rounded-lg border border-white/10 bg-black/40 py-1.5 pr-8 pl-8 text-sm text-white placeholder-zinc-500 outline-none focus:border-brand/70"
-          />
-          {search && (
-            <button
-              type="button"
-              onClick={() => onSearchChange("")}
-              title="Clear filter"
-              aria-label="Clear filter"
-              className="absolute top-2 right-2 z-10 rounded p-0.5 text-zinc-400 hover:bg-white/10 hover:text-white"
-            >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          )}
-        </div>
+        <SearchInput
+          value={search}
+          onChange={onSearchChange}
+          placeholder="Search files..."
+          className="w-40 sm:w-48"
+        />
 
         <button
           onClick={onUploadClick}

@@ -15,7 +15,7 @@ import (
 )
 
 // Version is the semantic version of SysDeck (overridden at build time via -ldflags).
-var Version = "0.6.1"
+var Version = "0.6.2"
 
 // DefaultConfigPath is the system-wide TOML configuration file path.
 const DefaultConfigPath = "/etc/sysdeck/config.toml"
@@ -284,6 +284,8 @@ func Load() *Config {
 		if os.Getenv("SYSDECK_COOKIE_SECURE") != "false" {
 			cfg.CookieSecure = true
 		}
+	} else if os.Getenv("SYSDECK_COOKIE_SECURE") == "" {
+		cfg.CookieSecure = false
 	}
 
 	secret := os.Getenv("SYSDECK_JWT_SECRET")

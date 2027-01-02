@@ -12,6 +12,7 @@ import {
   User,
   Users,
 } from "lucide-react";
+import AlertBanner from "../components/AlertBanner";
 import OsLogo from "../components/OsLogo";
 import { isEditableTarget } from "../utils/contextMenu";
 import type { UserIdentity } from "../types";
@@ -63,6 +64,8 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
       }
       const user: UserIdentity = await res.json();
       onSuccess(user);
+    } catch {
+      setError("Unable to reach the server. Please check your connection and try again.");
     } finally {
       setLoading(false);
     }
@@ -171,11 +174,7 @@ export default function LoginPage({ onSuccess }: LoginPageProps) {
             </div>
 
             <form onSubmit={handleSubmit} className="space-y-4">
-              {error && (
-                <div className="rounded-xl border border-red-400/30 bg-red-500/15 px-4 py-3 text-sm text-red-200 backdrop-blur-md">
-                  {error}
-                </div>
-              )}
+              {error && <AlertBanner message={error} onDismiss={() => setError("")} />}
 
               <div>
                 <label className="mb-1.5 block text-xs font-medium text-zinc-300">

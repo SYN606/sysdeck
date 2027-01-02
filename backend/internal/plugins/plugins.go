@@ -173,6 +173,15 @@ func HandleAsset(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden path", http.StatusForbidden)
 		return
 	}
+	if resolvedRoot, err := filepath.EvalSymlinks(p.dir); err == nil {
+		if resolvedTarget, err := filepath.EvalSymlinks(cleanTarget); err == nil {
+			rootPrefix := resolvedRoot + string(filepath.Separator)
+			if resolvedTarget != resolvedRoot && !strings.HasPrefix(resolvedTarget, rootPrefix) {
+				http.Error(w, "forbidden path", http.StatusForbidden)
+				return
+			}
+		}
+	}
 	http.ServeFile(w, r, cleanTarget)
 }
 

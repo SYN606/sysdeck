@@ -177,7 +177,7 @@ export default function UpdateModal({ info, isAdmin, onRefresh, onClose }: Updat
         </div>
         {info.update_available && !isAdmin && (
           <p className="text-[11px] text-zinc-400">
-            Upgrade to sudo in the top bar to install updates directly from SysDeck.
+            Unlock Admin in the top bar to install updates directly from SysDeck.
           </p>
         )}
       </div>

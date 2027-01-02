@@ -14,6 +14,7 @@ import {
   TerminalSquare,
   X,
 } from "lucide-react";
+import AlertBanner from "../components/AlertBanner";
 import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
 import ToggleSwitch from "../components/ToggleSwitch";
 import { isEditableTarget } from "../utils/contextMenu";
@@ -437,9 +438,11 @@ export default function LogsPage() {
       )}
 
       {error && (
-        <div className="border-b border-red-400/25 bg-red-500/10 px-4 py-2 text-sm text-red-300">
-          {error}
-        </div>
+        <AlertBanner
+          message={error}
+          onDismiss={() => setError("")}
+          className="mx-3 mt-2"
+        />
       )}
 
       {/* Log Lines Stream */}

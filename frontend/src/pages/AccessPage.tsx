@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { KeyRound, Plus, RefreshCw, Shield, Trash2, Users } from "lucide-react";
+import AlertBanner from "../components/AlertBanner";
 import ConfirmModal from "../components/ConfirmModal";
 import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
 import Modal from "../components/Modal";
@@ -163,11 +164,7 @@ export default function AccessPage({ currentUser }: { currentUser: UserIdentity 
         setMenu({ x: e.clientX, y: e.clientY });
       }}
     >
-      {error && (
-        <div className="rounded-xl border border-red-400/30 bg-red-500/15 px-4 py-2.5 text-sm text-red-200">
-          {error}
-        </div>
-      )}
+      {error && <AlertBanner message={error} onDismiss={() => setError("")} />}
       {success && (
         <div className="rounded-xl border border-emerald-400/30 bg-emerald-500/15 px-4 py-2.5 text-sm text-emerald-200">
           {success}
@@ -304,7 +301,7 @@ export default function AccessPage({ currentUser }: { currentUser: UserIdentity 
                   </button>
                 </div>
               ) : (
-                <p className="text-[11px] text-zinc-500">Upgrade to sudo to modify sshd settings.</p>
+                <p className="text-[11px] text-zinc-500">Unlock Admin in the top bar to modify SSH settings.</p>
               )}
             </form>
           )}

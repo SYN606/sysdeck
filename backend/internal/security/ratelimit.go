@@ -35,6 +35,8 @@ type bucket struct {
 	lastRefill time.Time
 }
 
+const maxRateBuckets = 10000
+
 // RateLimiter provides per-IP token-bucket DDoS/flood protection.
 type RateLimiter struct {
 	mu      sync.Mutex
@@ -72,6 +74,17 @@ func (rl *RateLimiter) allow(ip string) bool {
 
 	b, ok := rl.buckets[ip]
 	if !ok {
+		if len(rl.buckets) >= maxRateBuckets {
+			cutoff := now.Add(-10 * time.Minute)
+			for k, existing := range rl.buckets {
+				if existing.lastRefill.Before(cutoff) {
+					delete(rl.buckets, k)
+				}
+			}
+			if len(rl.buckets) >= maxRateBuckets {
+				return false
+			}
+		}
 		rl.buckets[ip] = &bucket{tokens: rl.burst - 1, lastRefill: now}
 		return true
 	}

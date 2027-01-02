@@ -205,6 +205,29 @@ export default function CommandPalette({ open, plugins = [], onClose, onLogout }
             })
           )}
         </div>
+
+        <div className="flex items-center justify-between border-t border-white/10 bg-white/[0.02] px-4 py-2 text-[11px] text-zinc-500">
+          <div className="flex items-center gap-3">
+            <span>
+              <kbd className="rounded border border-white/10 bg-white/[0.05] px-1 py-0.5 font-mono text-[10px] text-zinc-400">
+                ↑↓
+              </kbd>{" "}
+              Navigate
+            </span>
+            <span>
+              <kbd className="rounded border border-white/10 bg-white/[0.05] px-1 py-0.5 font-mono text-[10px] text-zinc-400">
+                ↵
+              </kbd>{" "}
+              Open
+            </span>
+          </div>
+          <span>
+            <kbd className="rounded border border-white/10 bg-white/[0.05] px-1 py-0.5 font-mono text-[10px] text-zinc-400">
+              Esc
+            </kbd>{" "}
+            Close
+          </span>
+        </div>
       </div>
     </div>
   );

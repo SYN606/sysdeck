@@ -1,4 +1,4 @@
-# SysDeck `v0.6.1`
+# SysDeck `v0.6.2`
 
 A lightweight, Cockpit-inspired Linux administration web console built with **Go** and **React + TypeScript + Tailwind CSS**, packaged into a single static binary with an embedded frontend.
 

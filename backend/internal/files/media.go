@@ -36,6 +36,17 @@ var (
 
 func startHLSReaper() {
 	hlsOnce.Do(func() {
+		// Sweep orphaned transcode directories from any prior unclean shutdown, skipping active sessions.
+		hlsRoot := filepath.Join(os.TempDir(), "sysdeck-hls")
+		if entries, err := os.ReadDir(hlsRoot); err == nil {
+			hlsMu.Lock()
+			for _, e := range entries {
+				if e.IsDir() && hlsSessions[e.Name()] == nil {
+					_ = os.RemoveAll(filepath.Join(hlsRoot, e.Name()))
+				}
+			}
+			hlsMu.Unlock()
+		}
 		go func() {
 			ticker := time.NewTicker(30 * time.Second)
 			defer ticker.Stop()

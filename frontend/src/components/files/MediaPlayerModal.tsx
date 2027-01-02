@@ -551,6 +551,11 @@ export default function MediaPlayerModal({
             </button>
           </div>
         </div>
+
+        <div className="hidden flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2 text-[11px] text-zinc-500 sm:flex">
+          <span>Shortcuts: <kbd className="font-mono text-zinc-400">Space</kbd> Play/Pause · <kbd className="font-mono text-zinc-400">J</kbd>/<kbd className="font-mono text-zinc-400">L</kbd> ±10s · <kbd className="font-mono text-zinc-400">←</kbd>/<kbd className="font-mono text-zinc-400">→</kbd> ±5s</span>
+          <span><kbd className="font-mono text-zinc-400">M</kbd> Mute · <kbd className="font-mono text-zinc-400">F</kbd> Fullscreen · <kbd className="font-mono text-zinc-400">P</kbd> PiP</span>
+        </div>
       </div>
     </Modal>
   );

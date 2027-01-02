@@ -3,6 +3,7 @@ import {
   Archive,
   ArrowDownAZ,
   ArrowUpAZ,
+  ClipboardPaste,
   Copy,
   Download,
   Eye,
@@ -15,13 +16,18 @@ import {
   Pencil,
   Play,
   RefreshCw,
+  Scissors,
   Trash2,
   Upload,
   X,
 } from "lucide-react";
+import { isEditableTarget } from "../utils/contextMenu";
+import AlertBanner from "../components/AlertBanner";
 import ConfirmModal from "../components/ConfirmModal";
 import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
+import { useDialog } from "../components/DialogProvider";
 import FileIcon from "../components/FileIcon";
+import { useToast } from "../components/ToastProvider";
 import FileDrivesSidebar, { type StorageDevice } from "../components/files/FileDrivesSidebar";
 import FileSettingsModal, { type PreferredMediaQuality, type SortKey } from "../components/files/FileSettingsModal";
 import FileStatusBar, { type DiskStats } from "../components/files/FileStatusBar";
@@ -40,7 +46,10 @@ interface FilesPageProps {
 }
 
 export default function FilesPage({ homeDir }: FilesPageProps) {
+  const { showToast } = useToast();
+  const { showAlert, showPrompt } = useDialog();
   const [path, setPath] = useState(homeDir);
+  const [visibleLimit, setVisibleLimit] = useState(200);
   const [parent, setParent] = useState("");
   const [entries, setEntries] = useState<FileEntry[]>([]);
   const [disk, setDisk] = useState<DiskStats | null>(null);
@@ -82,6 +91,11 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
   const [confirmDelete, setConfirmDelete] = useState<string[] | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [clipboard, setClipboard] = useState<{
+    mode: "cut" | "copy";
+    paths: string[];
+  } | null>(null);
+  const [pasting, setPasting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [transfer, setTransfer] = useState<{
     kind: "upload" | "download";
@@ -258,47 +272,75 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [editorPath, handleSave]);
 
+  const noSlash = (val: string) => (val.includes("/") ? 'Name cannot contain "/".' : null);
+
   const handleNewFolder = async () => {
-    const name = window.prompt("New folder name:");
-    if (!name?.trim()) return;
-    const target = `${path.replace(/\/+$/, "")}/${name.trim()}`;
+    const val = await showPrompt({
+      title: "New Folder",
+      label: "Folder name",
+      placeholder: "e.g. backups",
+      confirmLabel: "Create Folder",
+      validate: noSlash,
+    });
+    if (!val) return;
+    const base = path.replace(/\/+$/, "");
     try {
       const res = await fetch("/api/files/mkdir", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: target }),
+        body: JSON.stringify({ path: `${base}/${val}` }),
       });
-      if (res.ok) loadDir(path);
-      else setError(await res.text());
+      if (!res.ok) {
+        void showAlert({ title: "Could Not Create Folder", message: (await res.text()) || "Failed to create folder", variant: "error" });
+        return;
+      }
+      loadDir(path);
+      showToast(`Created folder "${val}"`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create folder");
+      void showAlert({ title: "Could Not Create Folder", message: err instanceof Error ? err.message : "Failed to create folder", variant: "error" });
     }
   };
 
-  const handleNewFile = () => {
-    const name = window.prompt("New file name:");
-    if (!name?.trim()) return;
-    const target = `${path.replace(/\/+$/, "")}/${name.trim()}`;
-    setEditorPath(target);
+  const handleNewFile = async () => {
+    const val = await showPrompt({
+      title: "New File",
+      label: "File name",
+      placeholder: "e.g. notes.txt",
+      confirmLabel: "Create File",
+      validate: noSlash,
+    });
+    if (!val) return;
+    const base = path.replace(/\/+$/, "");
+    setEditorPath(`${base}/${val}`);
     setEditorContent("");
     setSavedContent("");
     setSaveNotice("New unsaved file");
   };
 
   const handleRename = async (entry: FileEntry) => {
-    const newName = window.prompt("Rename to:", entry.name);
-    if (!newName?.trim() || newName === entry.name) return;
-    const to = `${path.replace(/\/+$/, "")}/${newName.trim()}`;
+    const val = await showPrompt({
+      title: "Rename Item",
+      label: "New name",
+      initialValue: entry.name,
+      confirmLabel: "Rename",
+      validate: noSlash,
+    });
+    if (!val || val === entry.name) return;
+    const base = path.replace(/\/+$/, "");
     try {
       const res = await fetch("/api/files/rename", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ from: entry.path, to }),
+        body: JSON.stringify({ from: entry.path, to: `${base}/${val}` }),
       });
-      if (res.ok) loadDir(path);
-      else setError(await res.text());
+      if (!res.ok) {
+        void showAlert({ title: "Rename Failed", message: (await res.text()) || "Failed to rename item", variant: "error" });
+        return;
+      }
+      loadDir(path);
+      showToast(`Renamed to "${val}"`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to rename item");
+      void showAlert({ title: "Rename Failed", message: err instanceof Error ? err.message : "Failed to rename item", variant: "error" });
     }
   };
 
@@ -477,39 +519,56 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
 
   const handleCompress = async (paths: string[]) => {
     if (paths.length === 0) return;
-    const defaultName =
-      paths.length === 1
-        ? `${paths[0].split("/").pop()}.zip`
-        : "archive.zip";
-    const name = window.prompt("Archive name (.zip):", defaultName);
-    if (!name?.trim()) return;
-    const output = `${path.replace(/\/+$/, "")}/${name.trim()}`;
+    const defaultName = paths.length === 1 ? `${paths[0].split("/").pop()}.zip` : "archive.zip";
+    const val = await showPrompt({
+      title: "Create Zip Archive",
+      label: "Archive file name",
+      initialValue: defaultName,
+      confirmLabel: "Create Archive",
+      validate: noSlash,
+    });
+    if (!val) return;
+    const base = path.replace(/\/+$/, "");
+    const outputName = val.endsWith(".zip") ? val : `${val}.zip`;
     try {
       const res = await fetch("/api/files/compress", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ paths, output }),
+        body: JSON.stringify({ paths, output: `${base}/${outputName}` }),
       });
-      if (res.ok) loadDir(path);
-      else setError(await res.text());
+      if (!res.ok) {
+        void showAlert({ title: "Compression Failed", message: (await res.text()) || "Failed to create archive", variant: "error" });
+        return;
+      }
+      loadDir(path);
+      showToast(`Created "${outputName}"`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to compress files");
+      void showAlert({ title: "Compression Failed", message: err instanceof Error ? err.message : "Failed to create archive", variant: "error" });
     }
   };
 
   const handleExtract = async (entry: FileEntry) => {
-    const dest = window.prompt("Extract to folder:", path);
-    if (!dest?.trim()) return;
+    const val = await showPrompt({
+      title: "Extract Archive",
+      label: "Destination folder",
+      initialValue: path,
+      confirmLabel: "Extract",
+    });
+    if (!val) return;
     try {
       const res = await fetch("/api/files/extract", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ path: entry.path, dest: dest.trim() }),
+        body: JSON.stringify({ path: entry.path, dest: val }),
       });
-      if (res.ok) loadDir(path);
-      else setError(await res.text());
+      if (!res.ok) {
+        void showAlert({ title: "Extraction Failed", message: (await res.text()) || "Failed to extract archive", variant: "error" });
+        return;
+      }
+      loadDir(path);
+      showToast("Archive extracted");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to extract archive");
+      void showAlert({ title: "Extraction Failed", message: err instanceof Error ? err.message : "Failed to extract archive", variant: "error" });
     }
   };
 
@@ -532,6 +591,62 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
     if (paths.length === 0) return;
     setConfirmDelete(paths);
   };
+
+  const handlePaste = useCallback(
+    async (destDir = path) => {
+      if (!clipboard || clipboard.paths.length === 0 || pasting) return;
+      setPasting(true);
+      setError("");
+      try {
+        const endpoint = clipboard.mode === "cut" ? "/api/files/move" : "/api/files/copy";
+        const res = await fetch(endpoint, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sources: clipboard.paths, dest_dir: destDir }),
+        });
+        if (!res.ok) {
+          setError((await res.text()) || "Paste failed");
+          return;
+        }
+        const pastedCount = clipboard.paths.length;
+        const pastedMode = clipboard.mode;
+        if (clipboard.mode === "cut") {
+          setClipboard(null);
+        }
+        setSelected(new Set());
+        loadDir(path);
+        showToast(
+          `${pastedMode === "cut" ? "Moved" : "Copied"} ${pastedCount} item${pastedCount > 1 ? "s" : ""}`
+        );
+      } catch (err) {
+        setError(err instanceof Error ? err.message : "Paste failed");
+      } finally {
+        setPasting(false);
+      }
+    },
+    [clipboard, pasting, path, loadDir, showToast]
+  );
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || isEditableTarget(e.target)) return;
+      const key = e.key.toLowerCase();
+      if (key === "c" && selected.size > 0) {
+        e.preventDefault();
+        setClipboard({ mode: "copy", paths: Array.from(selected) });
+        showToast(`Copied ${selected.size} item${selected.size > 1 ? "s" : ""} to clipboard`, "info");
+      } else if (key === "x" && selected.size > 0) {
+        e.preventDefault();
+        setClipboard({ mode: "cut", paths: Array.from(selected) });
+        showToast(`Cut ${selected.size} item${selected.size > 1 ? "s" : ""} to clipboard`, "info");
+      } else if (key === "v" && clipboard && clipboard.paths.length > 0) {
+        e.preventDefault();
+        void handlePaste(path);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selected, clipboard, path, handlePaste, showToast]);
 
   const toggleSelect = (targetPath: string) => {
     setSelected((prev) => {
@@ -569,6 +684,15 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
     return list;
   }, [entries, search, showHidden, sortKey, sortAsc]);
 
+  useEffect(() => {
+    setVisibleLimit(200);
+  }, [path, search]);
+
+  const visibleEntries = useMemo(
+    () => sortedEntries.slice(0, visibleLimit),
+    [sortedEntries, visibleLimit]
+  );
+
   const mediaEntries = useMemo(
     () => sortedEntries.filter((e) => !e.is_dir && getMediaKind(e.name) !== null),
     [sortedEntries]
@@ -592,7 +716,21 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
     const entry = menuState.entry;
     if (!entry) {
       return [
-        { label: "Upload Files", icon: Upload, onClick: () => fileInputRef.current?.click() },
+        ...(clipboard && clipboard.paths.length > 0
+          ? [
+              {
+                label: `Paste ${clipboard.paths.length} item${clipboard.paths.length > 1 ? "s" : ""} (${clipboard.mode === "cut" ? "Move" : "Copy"})`,
+                icon: ClipboardPaste,
+                onClick: () => void handlePaste(path),
+              },
+            ]
+          : []),
+        {
+          label: "Upload Files",
+          icon: Upload,
+          onClick: () => fileInputRef.current?.click(),
+          dividerBefore: Boolean(clipboard && clipboard.paths.length > 0),
+        },
         { label: "New Folder", icon: FolderPlus, onClick: handleNewFolder, dividerBefore: true },
         { label: "New File", icon: FilePlus2, onClick: handleNewFile },
         {
@@ -643,6 +781,26 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
 
     items.push(
       {
+        label: targets.length > 1 ? `Cut (${targets.length} items)` : "Cut",
+        icon: Scissors,
+        onClick: () => setClipboard({ mode: "cut", paths: targets }),
+        dividerBefore: true,
+      },
+      {
+        label: targets.length > 1 ? `Copy (${targets.length} items)` : "Copy",
+        icon: Copy,
+        onClick: () => setClipboard({ mode: "copy", paths: targets }),
+      },
+      ...(entry.is_dir && clipboard && clipboard.paths.length > 0
+        ? [
+            {
+              label: `Paste into "${entry.name}"`,
+              icon: ClipboardPaste,
+              onClick: () => void handlePaste(entry.path),
+            },
+          ]
+        : []),
+      {
         label: "Copy Path",
         icon: Copy,
         onClick: () => navigator.clipboard?.writeText(entry.path),
@@ -668,7 +826,7 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
     );
 
     return items;
-  }, [menuState, path, showHidden, selected, loadDir]);
+  }, [menuState, path, showHidden, selected, clipboard, loadDir, handlePaste]);
 
   const SortIcon = sortAsc ? ArrowUpAZ : ArrowDownAZ;
 
@@ -716,8 +874,45 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
         />
 
         {error && (
-          <div className="border-b border-red-400/25 bg-red-500/10 px-4 py-2 text-sm text-red-300">
-            {error}
+          <AlertBanner
+            message={error}
+            onDismiss={() => setError("")}
+            className="mx-3 mt-2"
+          />
+        )}
+
+        {clipboard && clipboard.paths.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-white/[0.03] px-4 py-2 text-xs">
+            <div className="flex items-center gap-2 text-zinc-200">
+              {clipboard.mode === "cut" ? (
+                <Scissors className="h-3.5 w-3.5 text-amber-300" />
+              ) : (
+                <Copy className="h-3.5 w-3.5 text-brand" />
+              )}
+              <span>
+                {clipboard.paths.length} item{clipboard.paths.length > 1 ? "s" : ""}{" "}
+                {clipboard.mode === "cut" ? "cut" : "copied"} to clipboard
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={pasting}
+                onClick={() => void handlePaste(path)}
+                className="liquid-btn-primary inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold disabled:opacity-60"
+              >
+                <ClipboardPaste className="h-3.5 w-3.5" />
+                {pasting ? "Pasting..." : "Paste here"}
+              </button>
+              <button
+                type="button"
+                disabled={pasting}
+                onClick={() => setClipboard(null)}
+                className="rounded-lg border border-white/15 bg-white/[0.05] px-2.5 py-1 text-xs text-zinc-300 hover:bg-white/10"
+              >
+                Clear
+              </button>
+            </div>
           </div>
         )}
 
@@ -828,7 +1023,7 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
                   </tr>
                 </thead>
                 <tbody>
-                  {sortedEntries.map((entry) => {
+                  {visibleEntries.map((entry) => {
                     const isChecked = selected.has(entry.path);
                     return (
                       <tr
@@ -847,6 +1042,10 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
                         }}
                         className={`perf-row cursor-pointer border-b border-white/[0.05] transition hover:bg-white/[0.07] ${
                           isChecked || editorPath === entry.path ? "bg-white/[0.11]" : ""
+                        } ${
+                          clipboard?.mode === "cut" && clipboard.paths.includes(entry.path)
+                            ? "opacity-50"
+                            : ""
                         }`}
                       >
                         <td className="px-3 py-2.5" onClick={(e) => e.stopPropagation()}>
@@ -882,7 +1081,7 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
               </table>
             ) : (
               <div className="grid grid-cols-2 gap-2.5 p-2 sm:grid-cols-4 lg:grid-cols-6">
-                {sortedEntries.map((entry) => {
+                {visibleEntries.map((entry) => {
                   const isChecked = selected.has(entry.path);
                   return (
                     <div
@@ -900,6 +1099,10 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
                         isChecked || editorPath === entry.path
                           ? "border-brand/50 bg-white/[0.12]"
                           : "border-white/10 bg-white/[0.02]"
+                      } ${
+                        clipboard?.mode === "cut" && clipboard.paths.includes(entry.path)
+                          ? "opacity-50"
+                          : ""
                       }`}
                     >
                       <input
@@ -916,6 +1119,37 @@ export default function FilesPage({ homeDir }: FilesPageProps) {
                     </div>
                   );
                 })}
+              </div>
+            )}
+
+            {!loading && sortedEntries.length === 0 && (
+              <div className="flex flex-col items-center justify-center gap-2 py-12 text-center text-xs text-zinc-400">
+                <span>
+                  {search.trim()
+                    ? `No items match "${search.trim()}".`
+                    : "This folder is empty."}
+                </span>
+                {search.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => setSearch("")}
+                    className="rounded-lg border border-white/15 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-zinc-200 transition hover:bg-white/10"
+                  >
+                    Clear filter
+                  </button>
+                )}
+              </div>
+            )}
+
+            {sortedEntries.length > visibleLimit && (
+              <div className="flex justify-center py-3">
+                <button
+                  type="button"
+                  onClick={() => setVisibleLimit((n) => n + 200)}
+                  className="rounded-xl border border-white/15 bg-white/[0.05] px-4 py-2 text-xs font-medium text-zinc-200 transition hover:bg-white/10"
+                >
+                  Show more ({sortedEntries.length - visibleLimit} remaining)
+                </button>
               </div>
             )}
           </div>

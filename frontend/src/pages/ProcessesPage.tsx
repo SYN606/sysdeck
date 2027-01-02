@@ -6,14 +6,15 @@ import {
   Pause,
   Play,
   RefreshCw,
-  Search,
   Skull,
   Square,
   X,
 } from "lucide-react";
+import AlertBanner from "../components/AlertBanner";
 import AreaSparkline from "../components/AreaSparkline";
 import ConfirmModal from "../components/ConfirmModal";
 import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
+import SearchInput from "../components/SearchInput";
 import { isEditableTarget } from "../utils/contextMenu";
 import { formatBytes } from "../utils/format";
 import type { UserIdentity } from "../types";
@@ -84,7 +85,7 @@ const ProcessRow = memo(function ProcessRow({
               <button
                 type="button"
                 onClick={() => onSignal(p.pid, p.name, "TERM")}
-                title="Send SIGTERM"
+                title="End Process (SIGTERM)"
                 className="rounded-lg border border-white/10 bg-white/[0.05] p-1 text-zinc-300 hover:bg-white/15"
               >
                 <Square className="h-3 w-3" />
@@ -92,7 +93,7 @@ const ProcessRow = memo(function ProcessRow({
               <button
                 type="button"
                 onClick={() => onSignal(p.pid, p.name, "KILL")}
-                title="Send SIGKILL"
+                title="Force Quit (SIGKILL)"
                 className="rounded-lg border border-red-400/25 bg-red-500/15 p-1 text-red-300 hover:bg-red-500/25"
               >
                 <Skull className="h-3 w-3" />
@@ -244,11 +245,7 @@ export default function ProcessesPage({ currentUser }: { currentUser: UserIdenti
         setMenu({ x: e.clientX, y: e.clientY });
       }}
     >
-      {error && (
-        <div className="rounded-xl border border-red-400/30 bg-red-500/15 px-4 py-2.5 text-sm text-red-200">
-          {error}
-        </div>
-      )}
+      {error && <AlertBanner message={error} onDismiss={() => setError("")} />}
 
       {/* btop-style Live Resource Graphs */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -371,24 +368,12 @@ export default function ProcessesPage({ currentUser }: { currentUser: UserIdenti
       {/* Process Table */}
       <div className="liquid-glass flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
-          <div className="relative min-w-[220px] flex-1 max-w-sm">
-            <Search className="pointer-events-none absolute top-2.5 left-3 h-4 w-4 text-zinc-500" />
-            <input
-              value={filter}
-              onChange={(e) => setFilter(e.target.value)}
-              placeholder="Filter by PID, user, or command..."
-              className="w-full rounded-xl border border-white/10 bg-black/45 py-1.5 pr-8 pl-9 text-sm text-white placeholder-zinc-500 outline-none focus:border-brand/70"
-            />
-            {filter && (
-              <button
-                type="button"
-                onClick={() => setFilter("")}
-                className="absolute top-2 right-2.5 text-zinc-400 hover:text-white"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
-          </div>
+          <SearchInput
+            value={filter}
+            onChange={setFilter}
+            placeholder="Search by PID, user, or command..."
+            className="min-w-[220px] max-w-sm flex-1"
+          />
 
           <div className="flex items-center gap-2">
             <button
@@ -451,13 +436,17 @@ export default function ProcessesPage({ currentUser }: { currentUser: UserIdenti
 
       {confirmKill && (
         <ConfirmModal
-          title={`Send SIG${confirmKill.sig} to ${confirmKill.name} (${confirmKill.pid})?`}
+          title={
+            confirmKill.sig === "KILL"
+              ? `Force quit ${confirmKill.name} (${confirmKill.pid})?`
+              : `End ${confirmKill.name} (${confirmKill.pid})?`
+          }
           message={
             confirmKill.sig === "KILL"
-              ? "SIGKILL immediately terminates the process without cleanup."
-              : "SIGTERM requests the process to shut down gracefully."
+              ? "Force Quit (SIGKILL) immediately terminates the process without cleanup."
+              : "End Process (SIGTERM) asks the process to shut down gracefully."
           }
-          confirmLabel={`Send SIG${confirmKill.sig}`}
+          confirmLabel={confirmKill.sig === "KILL" ? "Force Quit" : "End Process"}
           danger={confirmKill.sig === "KILL"}
           loading={signaling}
           onConfirm={sendSignal}

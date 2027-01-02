@@ -4,6 +4,8 @@ import { createRoot } from "react-dom/client";
 import { Navigate, Route, Routes } from "react-router-dom";
 import Layout from "./components/Layout";
 import OsLogo from "./components/OsLogo";
+import { DialogProvider } from "./components/DialogProvider";
+import { ToastProvider } from "./components/ToastProvider";
 import LoginPage from "./pages/LoginPage";
 import { applyDistroTheme } from "./utils/distroTheme";
 import type { UserIdentity } from "./types";
@@ -81,7 +83,9 @@ export default function App() {
   }
 
   return (
-    <Routes>
+    <ToastProvider>
+      <DialogProvider>
+        <Routes>
       <Route
         path="/login"
         element={user ? <Navigate to="/" replace /> : <LoginPage onSuccess={setUser} />}
@@ -210,6 +214,8 @@ export default function App() {
         />
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+        </Routes>
+      </DialogProvider>
+    </ToastProvider>
   );
 }

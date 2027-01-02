@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/user/sysdeck/internal/auth"
 	"github.com/user/sysdeck/internal/httputil"
@@ -354,6 +355,185 @@ func HandleRename(w http.ResponseWriter, r *http.Request) {
 	httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "renamed", "path": toPath})
 }
 
+type batchTransferRequest struct {
+	Sources []string `json:"sources"`
+	DestDir string   `json:"dest_dir"`
+}
+
+func isSubpathOrSame(parent, child string) bool {
+	if child == parent {
+		return true
+	}
+	return strings.HasPrefix(child, strings.TrimRight(parent, string(filepath.Separator))+string(filepath.Separator))
+}
+
+func uniqueCopyDest(destDir, baseName string) string {
+	candidate := filepath.Join(destDir, baseName)
+	if _, err := os.Lstat(candidate); os.IsNotExist(err) {
+		return candidate
+	}
+	ext := filepath.Ext(baseName)
+	stem := strings.TrimSuffix(baseName, ext)
+	for i := 1; i <= 999; i++ {
+		suffix := " (copy)"
+		if i > 1 {
+			suffix = " (copy " + strconv.Itoa(i) + ")"
+		}
+		next := filepath.Join(destDir, stem+suffix+ext)
+		if _, err := os.Lstat(next); os.IsNotExist(err) {
+			return next
+		}
+	}
+	return candidate
+}
+
+func copyRecursive(src, dst string) error {
+	info, err := os.Lstat(src)
+	if err != nil {
+		return err
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		target, err := os.Readlink(src)
+		if err != nil {
+			return err
+		}
+		return os.Symlink(target, dst)
+	}
+	if info.IsDir() {
+		if err := os.MkdirAll(dst, info.Mode().Perm()); err != nil {
+			return err
+		}
+		entries, err := os.ReadDir(src)
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			if err := copyRecursive(filepath.Join(src, e.Name()), filepath.Join(dst, e.Name())); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+
+	in, err := os.Open(src)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, info.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+
+	if _, err := io.Copy(out, in); err != nil {
+		return err
+	}
+	return out.Close()
+}
+
+// HandleCopy copies one or more files/directories into dest_dir.
+func HandleCopy(w http.ResponseWriter, r *http.Request) {
+	user, _ := auth.UserFromContext(r.Context())
+	var req batchTransferRequest
+	if err := httputil.DecodeJSON(r, &req); err != nil || len(req.Sources) == 0 || strings.TrimSpace(req.DestDir) == "" {
+		http.Error(w, "sources and dest_dir are required", http.StatusBadRequest)
+		return
+	}
+	destDir := filepath.Clean(req.DestDir)
+	if err := ensureModifyAllowed(user, destDir); err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+
+	copied := make([]string, 0, len(req.Sources))
+	for _, rawSrc := range req.Sources {
+		src := filepath.Clean(rawSrc)
+		if err := ensureReadAllowed(user, src); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		if isSubpathOrSame(src, destDir) {
+			http.Error(w, "cannot copy a directory into itself", http.StatusBadRequest)
+			return
+		}
+		dst := uniqueCopyDest(destDir, filepath.Base(src))
+		if err := ensureModifyAllowed(user, dst); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		if err := copyRecursive(src, dst); err != nil {
+			http.Error(w, "copy failed: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		copied = append(copied, dst)
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "copied", "files": copied})
+}
+
+// HandleMove moves one or more files/directories into dest_dir (supporting cross-filesystem moves).
+func HandleMove(w http.ResponseWriter, r *http.Request) {
+	user, _ := auth.UserFromContext(r.Context())
+	var req batchTransferRequest
+	if err := httputil.DecodeJSON(r, &req); err != nil || len(req.Sources) == 0 || strings.TrimSpace(req.DestDir) == "" {
+		http.Error(w, "sources and dest_dir are required", http.StatusBadRequest)
+		return
+	}
+	destDir := filepath.Clean(req.DestDir)
+	if err := ensureModifyAllowed(user, destDir); err != nil {
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+
+	moved := make([]string, 0, len(req.Sources))
+	for _, rawSrc := range req.Sources {
+		src := filepath.Clean(rawSrc)
+		if err := ensureModifyAllowed(user, src); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		if isSubpathOrSame(src, destDir) {
+			http.Error(w, "cannot move a directory into itself", http.StatusBadRequest)
+			return
+		}
+		dst := filepath.Join(destDir, filepath.Base(src))
+		if dst == src {
+			continue
+		}
+		if _, err := os.Lstat(dst); err == nil {
+			http.Error(w, "destination already exists: "+filepath.Base(src), http.StatusConflict)
+			return
+		}
+		if err := ensureModifyAllowed(user, dst); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		if err := os.Rename(src, dst); err != nil {
+			// Cross-filesystem move fallback (e.g. /home -> /mnt/data)
+			var linkErr *os.LinkError
+			if errors.As(err, &linkErr) && errors.Is(linkErr.Err, syscall.EXDEV) {
+				if cErr := copyRecursive(src, dst); cErr != nil {
+					_ = os.RemoveAll(dst)
+					http.Error(w, "move failed: "+cErr.Error(), http.StatusInternalServerError)
+					return
+				}
+				if rErr := os.RemoveAll(src); rErr != nil {
+					http.Error(w, "copied but failed to remove source: "+rErr.Error(), http.StatusInternalServerError)
+					return
+				}
+			} else {
+				http.Error(w, "move failed: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
+		}
+		moved = append(moved, dst)
+	}
+
+	httputil.WriteJSON(w, http.StatusOK, map[string]any{"status": "moved", "files": moved})
+}
+
 // HandleDelete deletes a file or directory recursively.
 func HandleDelete(w http.ResponseWriter, r *http.Request) {
 	user, _ := auth.UserFromContext(r.Context())
@@ -561,29 +741,33 @@ func HandleDownload(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func addFileToZip(zw *zip.Writer, filePath string, info os.FileInfo, zipName string) error {
+	header, err := zip.FileInfoHeader(info)
+	if err != nil {
+		return err
+	}
+	header.Name = filepath.ToSlash(zipName)
+	header.Method = zip.Deflate
+	w, err := zw.CreateHeader(header)
+	if err != nil {
+		return err
+	}
+	f, err := os.Open(filePath)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	_, err = io.Copy(w, f)
+	return err
+}
+
 func addPathToZip(zw *zip.Writer, targetPath, baseInZip string) error {
 	info, err := os.Stat(targetPath)
 	if err != nil {
 		return err
 	}
 	if !info.IsDir() {
-		header, err := zip.FileInfoHeader(info)
-		if err != nil {
-			return err
-		}
-		header.Name = filepath.ToSlash(baseInZip)
-		header.Method = zip.Deflate
-		w, err := zw.CreateHeader(header)
-		if err != nil {
-			return err
-		}
-		f, err := os.Open(targetPath)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
-		_, err = io.Copy(w, f)
-		return err
+		return addFileToZip(zw, targetPath, info, baseInZip)
 	}
 
 	return filepath.Walk(targetPath, func(p string, fi os.FileInfo, walkErr error) error {
@@ -594,22 +778,7 @@ func addPathToZip(zw *zip.Writer, targetPath, baseInZip string) error {
 		if err != nil {
 			return nil
 		}
-		header, err := zip.FileInfoHeader(fi)
-		if err != nil {
-			return nil
-		}
-		header.Name = filepath.ToSlash(filepath.Join(baseInZip, rel))
-		header.Method = zip.Deflate
-		w, err := zw.CreateHeader(header)
-		if err != nil {
-			return nil
-		}
-		f, err := os.Open(p)
-		if err != nil {
-			return nil
-		}
-		defer f.Close()
-		_, _ = io.Copy(w, f)
+		_ = addFileToZip(zw, p, fi, filepath.Join(baseInZip, rel))
 		return nil
 	})
 }

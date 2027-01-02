@@ -4,16 +4,16 @@ import {
   Pencil,
   Plus,
   RefreshCw,
-  Search,
   Shield,
   Trash2,
   UserPlus,
   Users,
-  X,
 } from "lucide-react";
+import AlertBanner from "../components/AlertBanner";
 import ConfirmModal from "../components/ConfirmModal";
 import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu";
 import Modal from "../components/Modal";
+import SearchInput from "../components/SearchInput";
 import ToggleSwitch from "../components/ToggleSwitch";
 import CreateUserModal from "../components/users/CreateUserModal";
 import PrimaryGroupPicker from "../components/users/PrimaryGroupPicker";
@@ -335,26 +335,12 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
               Show system accounts
             </label>
           )}
-          <div className="relative">
-            <Search className="pointer-events-none absolute top-2.5 left-2.5 z-10 h-4 w-4 text-zinc-500" />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Filter..."
-              className="w-44 rounded-lg border border-white/10 bg-black/40 py-1.5 pr-8 pl-8 text-sm text-white placeholder-zinc-500 outline-none focus:border-brand/70"
-            />
-            {search && (
-              <button
-                type="button"
-                onClick={() => setSearch("")}
-                title="Clear filter"
-                aria-label="Clear filter"
-                className="absolute top-2 right-2 z-10 rounded p-0.5 text-zinc-400 hover:bg-white/10 hover:text-white"
-              >
-                <X className="h-3.5 w-3.5" />
-              </button>
-            )}
-          </div>
+          <SearchInput
+            value={search}
+            onChange={setSearch}
+            placeholder={tab === "users" ? "Search users..." : "Search groups..."}
+            className="w-40 sm:w-48"
+          />
 
           {currentUser.is_admin &&
             (tab === "users" ? (
@@ -382,14 +368,16 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
 
       {!currentUser.is_admin && (
         <div className="border-b border-white/10 bg-white/[0.02] px-4 py-2 text-xs text-zinc-400">
-          Read-only view. Click <strong className="text-zinc-200">Limited Access · Upgrade to sudo</strong> in the top bar to add, edit, or delete users and groups.
+          Read-only view. Click <strong className="text-zinc-200">Standard Mode · Unlock Admin</strong> in the top bar to add, edit, or delete users and groups.
         </div>
       )}
 
       {error && (
-        <div className="border-b border-red-400/25 bg-red-500/10 px-4 py-2 text-sm text-red-300">
-          {error}
-        </div>
+        <AlertBanner
+          message={error}
+          onDismiss={() => setError("")}
+          className="mx-3 mt-2"
+        />
       )}
 
       <div className="min-h-0 flex-1 overflow-auto p-2">
@@ -608,11 +596,7 @@ export default function UsersPage({ currentUser }: UsersPageProps) {
           maxWidthClass="max-w-sm"
         >
           <form onSubmit={handleCreateGroup} className="space-y-3 text-sm">
-            {modalError && (
-              <div className="rounded-xl border border-red-400/30 bg-red-500/15 px-3.5 py-2.5 text-xs text-red-200">
-                {modalError}
-              </div>
-            )}
+            {modalError && <AlertBanner message={modalError} onDismiss={() => setModalError("")} />}
             <div>
               <label className="mb-1 block text-xs text-zinc-300">Group Name *</label>
               <input

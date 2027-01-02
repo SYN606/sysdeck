@@ -229,7 +229,8 @@ func main() {
 		return
 	}
 	cfg := config.Load()
-	router := server.NewRouter(cfg, getUIFS())
+	router, cleanup := server.NewRouter(cfg, getUIFS())
+	defer cleanup()
 
 	srv := &http.Server{
 		Addr:              cfg.ListenAddr,
@@ -238,6 +239,7 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    1 << 20, // 1 MB
 	}
+	srv.RegisterOnShutdown(cleanup)
 
 	if cfg.TLSSelfSigned && (cfg.TLSCert == "" || cfg.TLSKey == "") {
 		cert, err := generateSelfSignedCert()

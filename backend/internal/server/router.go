@@ -37,8 +37,9 @@ type elevateRequest struct {
 	Password string `json:"password"`
 }
 
-// NewRouter wires public, authenticated, and static UI routes with security middleware.
-func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
+// NewRouter wires public, authenticated, and static UI routes with security middleware
+// and returns a cleanup function to stop background goroutines on shutdown.
+func NewRouter(cfg *config.Config, uiFS fs.FS) (http.Handler, func()) {
 	mux := http.NewServeMux()
 	revoker := auth.NewTokenRevoker()
 	requireAuth := auth.Middleware(cfg.JWTSecret, revoker)
@@ -67,7 +68,7 @@ func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 		}
 
 		var req loginRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		if err := httputil.DecodeJSON(r, &req); err != nil {
 			http.Error(w, "invalid request body", http.StatusBadRequest)
 			return
 		}
@@ -244,6 +245,8 @@ func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 	mux.Handle("POST /api/files/mkdir", requireAuth(http.HandlerFunc(files.HandleMkdir)))
 	mux.Handle("POST /api/files/chmod", requireAuth(http.HandlerFunc(files.HandleChmod)))
 	mux.Handle("POST /api/files/rename", requireAuth(http.HandlerFunc(files.HandleRename)))
+	mux.Handle("POST /api/files/copy", requireAuth(http.HandlerFunc(files.HandleCopy)))
+	mux.Handle("POST /api/files/move", requireAuth(http.HandlerFunc(files.HandleMove)))
 	mux.Handle("POST /api/files/upload", requireAuth(http.HandlerFunc(files.HandleUpload)))
 	mux.Handle("GET /api/files/download", requireAuth(http.HandlerFunc(files.HandleDownload)))
 	mux.Handle("GET /api/files/stream", requireAuth(http.HandlerFunc(files.HandleStream)))
@@ -276,11 +279,17 @@ func NewRouter(cfg *config.Config, uiFS fs.FS) http.Handler {
 	}
 
 	// Global middleware chain: Security Headers -> Rate Limiter -> CSRF Origin Check -> Body Cap -> Router
-	return security.HeadersMiddleware(
+	handler := security.HeadersMiddleware(
 		rateLimiter.Middleware(
 			security.SameOriginMiddleware(
 				security.MaxBodyMiddleware(2 << 20)(mux),
 			),
 		),
 	)
+	cleanup := func() {
+		revoker.Close()
+		rateLimiter.Close()
+		bruteForce.Close()
+	}
+	return handler, cleanup
 }

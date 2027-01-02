@@ -52,6 +52,8 @@ export default function TerminalPage() {
       letterSpacing: 0,
       scrollback: 5000,
       smoothScrollDuration: 100,
+      macOptionIsMeta: true,
+      allowProposedApi: true,
       fontFamily:
         '"FiraCode Nerd Font Mono", "FiraCode Nerd Font", "Fira Code", monospace',
       theme: {
@@ -79,6 +81,63 @@ export default function TerminalPage() {
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
+
+    term.attachCustomKeyEventHandler((e: KeyboardEvent) => {
+      if (e.type !== "keydown") return true;
+
+      const key = e.key.toLowerCase();
+      const isCtrlOrMeta = e.ctrlKey || e.metaKey;
+
+      // Copy selection: Ctrl+Shift+C (or Cmd+C on macOS when text is selected)
+      if ((e.ctrlKey && e.shiftKey && key === "c") || (e.metaKey && !e.ctrlKey && !e.shiftKey && key === "c" && term.hasSelection())) {
+        const sel = term.getSelection();
+        if (sel) {
+          void navigator.clipboard?.writeText(sel);
+        }
+        e.preventDefault();
+        return false;
+      }
+
+      // Paste: Ctrl+Shift+V (or Cmd+V on macOS)
+      if ((e.ctrlKey && e.shiftKey && key === "v") || (e.metaKey && !e.ctrlKey && !e.shiftKey && key === "v")) {
+        e.preventDefault();
+        void navigator.clipboard?.readText().then((text) => {
+          if (text) term.paste(text);
+        }).catch(() => {});
+        return false;
+      }
+
+      // Font zoom: Ctrl+= / Ctrl++ / Ctrl+- / Ctrl+0
+      if (isCtrlOrMeta && !e.altKey) {
+        if (key === "=" || key === "+") {
+          e.preventDefault();
+          setFontSize((prev) => Math.min(28, prev + 1));
+          return false;
+        }
+        if (key === "-") {
+          e.preventDefault();
+          setFontSize((prev) => Math.max(10, prev - 1));
+          return false;
+        }
+        if (key === "0") {
+          e.preventDefault();
+          setFontSize(14);
+          return false;
+        }
+      }
+
+      // Allow browser DevTools (F12, Ctrl+Shift+I/J) and fullscreen (F11)
+      if (e.key === "F11" || e.key === "F12" || (e.ctrlKey && e.shiftKey && (key === "i" || key === "j"))) {
+        return false;
+      }
+
+      // Prevent browser defaults (Ctrl+K/L/R/W/T/P/S/F/D, Alt+..., etc.) so xterm handles them
+      if (e.ctrlKey || e.altKey) {
+        e.preventDefault();
+      }
+      return true;
+    });
+
     term.open(containerRef.current);
     fit.fit();
 
@@ -150,8 +209,8 @@ export default function TerminalPage() {
       onClick: async () => {
         try {
           const text = await navigator.clipboard.readText();
-          if (text && wsRef.current?.readyState === WebSocket.OPEN) {
-            wsRef.current.send(text);
+          if (text && termRef.current) {
+            termRef.current.paste(text);
           }
         } catch {
           // Clipboard read permission denied
